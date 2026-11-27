@@ -16,6 +16,12 @@
 ;; Optional: Uncomment if you decide to use Aider or Ollama
 ;; (package! aidermacs)
 
+;; LEAN 4 mode
+(package! lean4-mode
+  :recipe (:host github
+           :repo "d-torrance/lean4-mode"
+           :files ("*.el" "data")))
+
 ;; --- Knowledge Management & Contacts ---
 (package! org-vcard)  ; vCard import/export
 (package! ebdb)       ; Modern contact database
