@@ -4,7 +4,7 @@
 \#*\#
 /.emacs.d/
 /.local/
- straight/
+straight/
 etc/
 var/
 log/
@@ -22,4 +22,12 @@ org/mindmaps/
 # Temporary files
 *.tmp
 *.bak
-*~
+
+.agents/
+.claude/
+.envrc
+.goose/
+.hermes/
+_bmad/
+mise.toml
+skills-lock.json
