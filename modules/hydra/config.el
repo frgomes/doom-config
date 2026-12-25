@@ -11,30 +11,16 @@
   "
 Second Brain Menu
 
-ORG-ROAM (NOTES)      CONTACTS               CALENDAR               GTD/KANBAN           MIND MAPS
-  n f: find node        c c: create            a c: calendar view     g a: agenda          m g: generate
-  n i: insert link      c i: import vCard      a s: sync CalDAV       g i: inbox           m p: export PNG
-  n b: backlinks        c e: export vCard      a o: org calendar      g c: capture         m s: export SVG
-  n g: graph view       c s: search                                   g k: kanban view     m d: export PDF
-  n a: add alias                                                                           m o: open directory
-  n d: daily note                                                                          m r: from roam node
-  n t: today's note
-  n c: quick capture
+CONTACTS               CALENDAR               GTD/KANBAN           MIND MAPS
+  c c: create            a c: calendar view     g a: agenda          m g: from note
+  c i: import vCard      a s: sync CalDAV       g i: inbox           m p: render PNG
+  c e: export vCard      a o: org calendar      g c: capture         m s: render SVG
+  c s: search                                   g k: kanban view     m o: open directory
 
 QUIT
   q: quit hydra
 "
   ("q" nil :exit t)
-
-  ;; Org-roam - prefix n
-  ("n f" org-roam-node-find)
-  ("n i" org-roam-node-insert)
-  ("n b" org-roam-buffer-toggle)
-  ("n g" org-roam-graph)
-  ("n a" org-roam-alias-add)
-  ("n d" org-roam-dailies-goto-date)
-  ("n t" org-roam-dailies-capture-today)
-  ("n c" org-roam-capture)
 
   ;; Contacts - prefix c
   ("c c" org-capture-contacts)
@@ -53,13 +39,12 @@ QUIT
   ("g c" org-capture)
   ("g k" (lambda () (interactive) (find-file "~/Documents/org/gtd/kanban.org") (org-kanban-mode 1)))
 
-  ;; Mind Maps - prefix m
-  ("m g" org-mind-map)
-  ("m p" org-mind-map-export-png)
-  ("m s" org-mind-map-export-svg)
-  ("m d" org-mind-map-export-pdf)
-  ("m o" (lambda () (interactive) (find-file "~/Documents/org/mindmaps/")))
-  ("m r" org-roam-mind-map-from-node))
+  ;; Mind Maps - prefix m (in-note Mermaid mind maps; the org-mind-map
+  ;; Graphviz experiment is retired -- generators live in config.el)
+  ("m g" my/obsidian-mindmap-from-note)
+  ("m p" my/markdown-mermaid-view-png)
+  ("m s" my/markdown-mermaid-view-svg)
+  ("m o" (lambda () (interactive) (find-file "~/Documents/org/mindmaps/"))))
 
 ;; Global keybinding for the Second Brain hydra
 (global-set-key (kbd "C-c b") 'second-brain-hydra/body)

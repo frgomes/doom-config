@@ -1,4 +1,4 @@
-;;; init.el -*- lexical-binding: t; -*-
+;; init.el -*- lexical-binding: t; -*-
 
 ;; Dark screen as soon as possible
 (add-to-list 'default-frame-alist '(background-color . "#202020"))
@@ -69,7 +69,7 @@
        (javascript +lsp +tree-sitter)
        (typescript +lsp +tree-sitter)
        markdown          ; READMEs and documentation
-       (org +roam2)      ; For your "Critical Thinking" knowledge base
+       org               ; Notes, agenda and GTD
        python            ; Your financial scripting environment
        rest              ; Test HTTP APIs
        (rust +lsp +tree-sitter) ; Your backtesting engine
