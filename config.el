@@ -720,7 +720,7 @@ the map.  In vault notes the binding is C-c l m."
 (after! claude-code-ide
   (setq claude-code-ide-model "claude-3-5-sonnet-latest"))
 
-;; --- Org (Second Brain) ---
+;; --- Org (Obsidian) ---
 (setq org-directory "~/Documents/org/")
 
 ;; Agenda Logic: only active TODO sources, kept lean for performance

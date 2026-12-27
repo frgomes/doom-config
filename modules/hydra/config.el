@@ -1,4 +1,4 @@
-;;; hydra/config.el --- Second Brain hydra menu -*- lexical-binding: t; -*-
+;;; hydra/config.el --- Obsidian hydra menu -*- lexical-binding: t; -*-
 
 ;; Define missing org-capture-contacts function
 (defun org-capture-contacts ()
@@ -6,10 +6,10 @@
   (interactive)
   (org-capture nil "c"))
 
-;; Main Second Brain Hydra
-(defhydra second-brain-hydra (:hint nil :exit t)
+;; Main Obsidian Hydra
+(defhydra obsidian-hydra (:hint nil :exit t)
   "
-Second Brain Menu
+Obsidian Menu
 
 CONTACTS               CALENDAR               GTD/KANBAN           MIND MAPS
   c c: create            a c: calendar view     g a: agenda          m g: from note
@@ -46,5 +46,5 @@ QUIT
   ("m s" my/markdown-mermaid-view-svg)
   ("m o" (lambda () (interactive) (find-file "~/Documents/org/mindmaps/"))))
 
-;; Global keybinding for the Second Brain hydra
-(global-set-key (kbd "C-c b") 'second-brain-hydra/body)
+;; Global keybinding for the Obsidian hydra
+(global-set-key (kbd "C-c b") 'obsidian-hydra/body)
