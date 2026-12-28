@@ -1,7 +1,7 @@
 ;;; modules/config/diagrams.el -*- lexical-binding: t; -*-
-;; Diagrams and charts: Mermaid/Vega extraction, mmdc resolution and
-;; rendering, the offline markdown-preview interceptor, and the
-;; mermaid-mode/json-mode/markdown-mode keybindings.
+;; Diagrams and charts: Mermaid/Vega extraction, mmdc and vl-convert
+;; resolution, rendering, the offline markdown-preview interceptor, and
+;; the mermaid-mode/json-mode/markdown-mode keybindings.
 
 ;; --- Diagrams and Charts (Markdown / Mermaid / Vega) ---
 ;; NOTE: `markdown-command' is owned by the Doom markdown module
@@ -156,9 +156,66 @@ EXT (\"png\" or \"svg\") with mmdc, and display it in *Mermaid View*."
   (interactive)
   (my/markdown-mermaid-render "svg"))
 
+;; --- Vega: ensuring vl-convert ---
+;; The Vega pipeline shells out to `vl-convert' (bash-scripts'
+;; install_vega installs it: an idempotent `cargo install vl-convert
+;; --locked').  When the binary is missing the config acts on it --
+;; proactively, the way `my/lsp--run-installer' handles a missing LSP
+;; server: the installer script starts in the background
+;; (*vega-install*), the current action degrades gracefully, and the
+;; sentinel advises when to retry.
+
+(defvar my/vega-active-install nil
+  "Non-nil while the background `install_vega' process is running.")
+
+(defun my/vega--run-installer ()
+  "Run the bash-scripts `install_vega' once, in the background.
+A repeat call while one is running is a no-op; the sentinel reports
+the outcome in the echo area."
+  (cond
+   (my/vega-active-install
+    (message "install_vega is already running -- see *vega-install*."))
+   ((not (executable-find "install_vega"))
+    (message "vl-convert missing and no install_vega on PATH -- \
+install it manually: cargo install vl-convert --locked"))
+   (t
+    (setq my/vega-active-install t)
+    (let ((proc (start-process "vega-install"
+                               (get-buffer-create "*vega-install*")
+                               "install_vega")))
+      (message "vl-convert missing -- install_vega started in the background (*vega-install*).")
+      (set-process-sentinel
+       proc
+       (lambda (p event)
+         (setq my/vega-active-install nil)
+         (cond
+          ((and (string-prefix-p "finished" event)
+                (zerop (process-exit-status p))
+                (executable-find "vl-convert"))
+           (message "vl-convert installed -- retry the Vega command."))
+          ((string-prefix-p "finished" event)
+           (message "install_vega finished but vl-convert is still missing -- see *vega-install*."))
+          (t
+           (message "install_vega ended with: %s" (string-trim event))))))))))
+
+(defun my/vega--ensure ()
+  "Return non-nil when `vl-convert' is usable; otherwise NIL.
+When missing, `my/vega--run-installer' has been (or is being)
+started -- the echo-area message says which -- and callers degrade
+for this action: `my/markdown-vega-view-png' raises a retryable
+user-error, and the offline preview leaves the Vega blocks as
+source (the NEXT preview renders them)."
+  (if (executable-find "vl-convert")
+      t
+    (my/vega--run-installer)
+    nil))
+
 (defun my/markdown-vega-view-png ()
   "Extract the Vega/Vega-Lite code block at point, compile to PNG, and display it."
   (interactive)
+  ;; 0. Binary check: proactively starts install_vega when missing.
+  (unless (my/vega--ensure)
+    (user-error "vl-convert missing -- install_vega kicked off in *vega-install*; retry once it finishes"))
   (let ((vega-str nil)
         (vega-file (make-temp-file "emacs-vega-" nil ".json"))
         (png-file  (make-temp-file "emacs-vega-" nil ".png"))
@@ -229,35 +286,43 @@ EXT (\"png\" or \"svg\") with mmdc, and display it in *Mermaid View*."
     ;; ==========================================
     ;; LOOP 1: Process Vega & Vega-Lite Blocks
     ;; ==========================================
-    (while (string-match "^\\([ \t]*\\)```\\(?:vega-lite\\|vega\\)\n\\(\\(?:.\\|\n\\)*?\\)```" processed-str start-pos)
-      (let* ((indent (match-string 1 processed-str))
-             (vega-code (match-string 2 processed-str))
-             (svg-file (make-temp-file "emacs-vega-local-" nil ".svg"))
-             (png-file (make-temp-file "emacs-vega-local-" nil ".png"))
-             (replacement-link ""))
+    ;; Needs vl-convert: `my/vega--ensure' kicks off install_vega in
+    ;; the background when it is missing; the blocks then pass through
+    ;; as source and the NEXT preview renders them.
+    (let ((vega-ready (my/vega--ensure)))
+      (when vega-ready
+        (while (string-match "^\\([ \t]*\\)```\\(?:vega-lite\\|vega\\)\n\\(\\(?:.\\|\n\\)*?\\)```" processed-str start-pos)
+          (let* ((indent (match-string 1 processed-str))
+                 (vega-code (match-string 2 processed-str))
+                 (svg-file (make-temp-file "emacs-vega-local-" nil ".svg"))
+                 (png-file (make-temp-file "emacs-vega-local-" nil ".png"))
+                 (replacement-link ""))
         
-        (push png-file my/markdown-local-tmp-files)
+            (push png-file my/markdown-local-tmp-files)
         
-        ;; Compile Vega JSON to SVG.  vl-convert 1.9 takes -i/-o paths
-        ;; (no stdin pipe), so stage the spec in a temp file first.
-        (let ((json-file (make-temp-file "emacs-vega-local-" nil ".json")))
-          (with-temp-buffer
-            (insert vega-code)
-            (write-region (point-min) (point-max) json-file nil 'silent))
-          (shell-command (format "vl-convert vl2svg -i %s -o %s"
-                                 (shell-quote-argument json-file)
-                                 (shell-quote-argument svg-file)))
-          (delete-file json-file))
+            ;; Compile Vega JSON to SVG.  vl-convert 1.9 takes -i/-o paths
+            ;; (no stdin pipe), so stage the spec in a temp file first.
+            (let ((json-file (make-temp-file "emacs-vega-local-" nil ".json")))
+              (with-temp-buffer
+                (insert vega-code)
+                (write-region (point-min) (point-max) json-file nil 'silent))
+              (shell-command (format "vl-convert vl2svg -i %s -o %s"
+                                     (shell-quote-argument json-file)
+                                     (shell-quote-argument svg-file)))
+              (delete-file json-file))
         
-        ;; Render SVG to high-res PNG
-        (shell-command (format "vl-convert svg2png -i %s -o %s"
-                               (shell-quote-argument svg-file)
-                               (shell-quote-argument png-file)))
-        (delete-file svg-file)
+            ;; Render SVG to high-res PNG
+            (shell-command (format "vl-convert svg2png -i %s -o %s"
+                                   (shell-quote-argument svg-file)
+                                   (shell-quote-argument png-file)))
+            (delete-file svg-file)
         
-        (setq replacement-link (format "\n%s![Vega Chart](file://%s)\n" indent png-file))
-        (setq processed-str (replace-match replacement-link t t processed-str))
-        (setq start-pos (+ (match-beginning 0) (length replacement-link)))))
+            (setq replacement-link (format "\n%s![Vega Chart](file://%s)\n" indent png-file))
+            (setq processed-str (replace-match replacement-link t t processed-str))
+            (setq start-pos (+ (match-beginning 0) (length replacement-link))))))
+      (unless vega-ready
+        (when (string-match "^[ \t]*```\\(?:vega-lite\\|vega\\)\n" string)
+          (message "Vega blocks left as source -- vl-convert still installing (*vega-install*)."))))
 
     ;; Reset cursor position for the second parsing engine sweep
     (setq start-pos 0)
