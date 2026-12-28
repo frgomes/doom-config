@@ -1,6 +1,5 @@
 ;;; modules/config/tools.el -*- lexical-binding: t; -*-
-;; Tool settings: ripgrep, Scala/Metals, Claude/Aider IDE, Org agenda
-;; and Projectile.
+;; Tool settings: ripgrep, Scala/Metals, Org agenda and Projectile.
 
 ;; --- Ripgrep (rg) Configuration ---
 ;; Optimized for mass find/replace and code navigation
@@ -13,13 +12,14 @@
   (setq wgrep-auto-save-buffer t))
 
 ;; --- Language Specifics ---
-;; Java 11 symlink for Scala/Metals compatibility (openSUSE path)
+;; Scala/Metals: the JDK comes from PATH (here mise-managed, with
+;; JAVA_HOME set alongside it); the old hardcoded ~/tools/jdk-11 symlink
+;; is gone, and `lsp-metals-java-home' was dead anyway -- nothing in the
+;; doom+ scala module or lsp reads it.  When java is missing, fail with
+;; a clear error instead of letting Metals die cryptically.
 (after! scala
-  (setq lsp-metals-java-home "~/tools/jdk-11"))
-
-;; AI Integration (Claude/Aider)
-(after! claude-code-ide
-  (setq claude-code-ide-model "claude-3-5-sonnet-latest"))
+  (unless (executable-find "java")
+    (error "Scala/Metals: no `java' on PATH -- run `mise use java@lts' or set JAVA_HOME")))
 
 ;; --- Org (Obsidian) ---
 (setq org-directory "~/Documents/org/")
