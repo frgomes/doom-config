@@ -1,7 +1,8 @@
 ;;; modules/config/diagrams.el -*- lexical-binding: t; -*-
 ;; Diagrams and charts: Mermaid/Vega extraction, mmdc and vl-convert
-;; resolution, rendering, the offline markdown-preview interceptor, and
-;; the mermaid-mode/json-mode/markdown-mode keybindings.
+;; resolution, rendering, the offline markdown-preview interceptor, the
+;; Org-to-Gantt exporter, and the mermaid-mode/json-mode/markdown-mode/
+;; org-mode keybindings.
 
 ;; --- Diagrams and Charts (Markdown / Mermaid / Vega) ---
 ;; NOTE: `markdown-command' is owned by the Doom markdown module
@@ -210,8 +211,25 @@ source (the NEXT preview renders them)."
     (my/vega--run-installer)
     nil))
 
-(defun my/markdown-vega-view-png ()
-  "Extract the Vega/Vega-Lite code block at point, compile to PNG, and display it."
+(require 'json)
+
+(defun my/vega--lite-spec-p (spec)
+  "Return non-nil when SPEC (a Vega-family JSON string) is Vega-Lite.
+Plain Vega specs carry a top-level `marks' array; Vega-Lite carries
+`mark'/`encoding' (or a composite operator) and never `marks'.
+Unparseable specs default to Vega-Lite, the common case here."
+  (condition-case nil
+      (not (gethash "marks" (json-parse-string spec :object-type 'hash-table)))
+    (error t)))
+
+(defun my/vega--vl2svg (spec)
+  "Return the vl-convert subcommand that compiles SPEC to SVG:
+`vg2svg' for plain Vega specs, `vl2svg' for Vega-Lite specs."
+  (if (my/vega--lite-spec-p spec) "vl2svg" "vg2svg"))
+
+(defun my/markdown-vega-view-render (ext)
+  "Extract the Vega/Vega-Lite code block at point, compile to
+EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
   (interactive)
   ;; 0. Binary check: proactively starts install_vega when missing.
   (unless (my/vega--ensure)
@@ -220,7 +238,7 @@ source (the NEXT preview renders them)."
         (vega-file (make-temp-file "emacs-vega-" nil ".json"))
         (png-file  (make-temp-file "emacs-vega-" nil ".png"))
         (svg-file  (make-temp-file "emacs-vega-" nil ".svg")))
-    
+
     ;; 1. Context Detection
     (cond
      ;; Scenario A: Inside a Markdown buffer (Using outsourced clean function)
@@ -228,14 +246,12 @@ source (the NEXT preview renders them)."
       (if (markdown-code-block-at-point-p)
           (setq vega-str (my/extract-inner-vega-block))
         (user-error "Cursor is not pointing inside a code block")))
-     
+
      ;; Scenario B: Fallback to pure JSON buffer logic
      ((derived-mode-p 'json-mode)
       (setq vega-str (buffer-substring-no-properties (point-min) (point-max))))
-     
+
      (t (user-error "Unsupported buffer environment mode")))
-
-
 
     ;; 2. The Core Compilation Pipeline
     (when (and vega-str (not (string-empty-p (string-trim vega-str))))
@@ -243,37 +259,56 @@ source (the NEXT preview renders them)."
         (insert vega-str)
         (write-region (point-min) (point-max) vega-file nil 'silent))
 
-      (shell-command (format "vl-convert vl2svg -i %s -o %s"
+      ;; Vega-Lite specs compile through vl2svg, plain Vega specs
+      ;; through vg2svg (see `my/vega--lite-spec-p').
+      (shell-command (format "vl-convert %s -i %s -o %s"
+                             (my/vega--vl2svg vega-str)
                              (shell-quote-argument vega-file)
                              (shell-quote-argument svg-file)))
-      (delete-file vega-file)
 
-      (shell-command (format "vl-convert svg2png -i %s -o %s"
-                             (shell-quote-argument svg-file)
-                             (shell-quote-argument png-file)))
-      (delete-file svg-file)
-      
-      ;; 3. Native Buffer Presentation
-      (let ((buf (get-buffer-create "*Vega View*")))
-        (with-current-buffer buf
-          (read-only-mode -1)
-          (erase-buffer)
-          (let ((img (create-image png-file 'png nil)))
-            (insert-image img))
-          (read-only-mode 1))
-        (display-buffer buf))
-      (delete-file png-file))))
+      (let ((out-file (if (equal ext "png") png-file svg-file)))
+        (if (equal ext "png")
+            (progn
+              (shell-command (format "vl-convert svg2png -i %s -o %s"
+                                     (shell-quote-argument svg-file)
+                                     (shell-quote-argument png-file)))
+              (delete-file svg-file))
+          (delete-file png-file))
+
+        ;; 3. Native Buffer Presentation
+        (let ((buf (get-buffer-create "*Vega View*")))
+          (with-current-buffer buf
+            (read-only-mode -1)
+            (erase-buffer)
+            (let ((img (create-image out-file (intern ext) nil)))
+              (insert-image img))
+            (read-only-mode 1))
+          (display-buffer buf))
+        (delete-file out-file)))))
+
+(defun my/markdown-vega-view-png ()
+  "Extract the Vega/Vega-Lite code block at point, compile to PNG, and display it."
+  (interactive)
+  (my/markdown-vega-view-render "png"))
+
+(defun my/markdown-vega-view-svg ()
+  "Extract the Vega/Vega-Lite code block at point, compile to SVG, and display it."
+  (interactive)
+  (my/markdown-vega-view-render "svg"))
 
 (after! json-mode
   (map! :map json-mode-map
         :localleader
-        :desc "View Vega Chart (PNG)" "v" #'my/markdown-vega-view-png))
+        :desc "View Vega Chart (PNG)" "v" #'my/markdown-vega-view-png
+        :desc "View Vega Chart (SVG)" "V" #'my/markdown-vega-view-svg))
 
 (after! markdown-mode
   (map! :map markdown-mode-map
         :localleader
         :desc "View Embedded Vega (PNG)"    "v" #'my/markdown-vega-view-png
-        :desc "View Embedded Mermaid (PNG)" "d" #'my/markdown-mermaid-view-png))
+        :desc "View Embedded Vega (SVG)"    "V" #'my/markdown-vega-view-svg
+        :desc "View Embedded Mermaid (PNG)" "d" #'my/markdown-mermaid-view-png
+        :desc "View Embedded Mermaid (SVG)" "D" #'my/markdown-mermaid-view-svg))
 
 (defvar my/markdown-local-tmp-files nil
   "Tracks all local temporary PNG files generated during offline markdown previews.")
@@ -300,13 +335,16 @@ source (the NEXT preview renders them)."
         
             (push png-file my/markdown-local-tmp-files)
         
-            ;; Compile Vega JSON to SVG.  vl-convert 1.9 takes -i/-o paths
-            ;; (no stdin pipe), so stage the spec in a temp file first.
+            ;; Compile the spec to SVG: vl2svg for Vega-Lite, vg2svg
+            ;; for plain Vega (see `my/vega--lite-spec-p').  vl-convert
+            ;; 1.9 takes -i/-o paths (no stdin pipe), so stage the spec
+            ;; in a temp file first.
             (let ((json-file (make-temp-file "emacs-vega-local-" nil ".json")))
               (with-temp-buffer
                 (insert vega-code)
                 (write-region (point-min) (point-max) json-file nil 'silent))
-              (shell-command (format "vl-convert vl2svg -i %s -o %s"
+              (shell-command (format "vl-convert %s -i %s -o %s"
+                                     (my/vega--vl2svg vega-code)
                                      (shell-quote-argument json-file)
                                      (shell-quote-argument svg-file)))
               (delete-file json-file))
@@ -388,6 +426,152 @@ source (the NEXT preview renders them)."
 
 ;; Attach the new multi-engine pipeline to the preview handler
 (advice-add 'markdown-preview :around #'my/markdown-preview-offline-embedded-advice)
+
+;; --- Org to Gantt ---
+;; Org stays the source of truth (SCHEDULED/DEADLINE planning lines)
+;; and the chart is a generated artifact: `my/org-gantt-export'
+;; renders the current buffer's planned headlines to a Gantt chart in
+;; *Vega View*.  Bars span SCHEDULED->DEADLINE; a lone date gets a
+;; one-day bar; DONE headlines get their own colour; the crimson rule
+;; marks today.
+
+(defun my/org-gantt--day-after (date)
+  "Return DATE (YYYY-MM-DD) shifted one day forward, as YYYY-MM-DD.
+Anchored at noon UTC, so the shift is immune to DST edges."
+  (let* ((n (mapcar #'string-to-number (split-string date "-")))
+         (tm (encode-time 0 0 12 (nth 2 n) (nth 1 n) (nth 0 n) nil 0)))
+    (format-time-string "%Y-%m-%d" (time-add tm 86400) t)))
+
+(defun my/org-gantt--planned-headlines ()
+  "Return ((TITLE START END STATE) ...) for planned headlines here.
+START is the SCHEDULED date, or the DEADLINE when unscheduled; END
+is the DEADLINE when SCHEDULED is present too, else START + 1 day
+(a lone date renders as a one-day bar); STATE is \"done\" for DONE
+headlines, \"todo\" otherwise.  Titles keep neither the TODO
+keyword, the priority cookie, nor the tags.
+
+Planning lines are read with raw line scanning, not the
+org-element tree: a DEADLINE on its own line after SCHEDULED
+parses into the headline's paragraph rather than its :deadline
+property, so element lookup misses it."
+  (save-excursion
+    (goto-char (point-min))
+    (let (result)
+      (while (re-search-forward "^[ \t]*\\*+ " nil t)
+        (let ((hl (org-element-at-point)))
+          (when (and hl (eq (car hl) 'headline))
+            (let* ((title (org-element-property :raw-value hl))
+                   (kw (org-element-property :todo-keyword hl)))
+              ;; :raw-value already excludes the TODO keyword; the
+              ;; prefix guard keeps a heading whose text merely
+              ;; starts with the keyword's letters intact.
+              (when (and kw (string-prefix-p kw title))
+                (setq title (substring title (1+ (length kw)))))
+              (when (string-match "^\\[#.?\\] +" title)
+                (setq title (substring title (match-end 0))))
+              (when (org-element-property :tags hl)
+                (setq title (replace-regexp-in-string "[ \t]*\\(:[^:\n]+\\)+:$" "" title)))
+              (let ((sched nil) (dead nil))
+                (while (and (not (eobp))
+                            (progn (forward-line 1) t)
+                            (looking-at "[ \t]*\\(?:SCHEDULED\\|DEADLINE\\|CLOSED\\):"))
+                  (let ((line (buffer-substring-no-properties
+                               (line-beginning-position) (line-end-position))))
+                    (when (string-match "SCHEDULED:[ \t]*<\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)" line)
+                      (setq sched (match-string 1 line)))
+                    (when (string-match "DEADLINE:[ \t]*<\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)" line)
+                      (setq dead (match-string 1 line)))))
+                (when (or sched dead)
+                  (push (list (string-trim title)
+                              (or sched dead)
+                              (if (and sched dead)
+                                  dead
+                                (my/org-gantt--day-after (or sched dead)))
+                              (if (eq 'done (org-element-property :todo-type hl)) "done" "todo"))
+                        result)))))))
+      (nreverse result))))
+
+(defun my/org-gantt--spec ()
+  "Build a Vega-Lite Gantt spec from this buffer's planned headlines.
+Returns a JSON string; raises user-error when nothing is planned.
+Row order is buffer order (the spec disables Vega-Lite's y sort)."
+  (let* ((rows (my/org-gantt--planned-headlines))
+         (today (format-time-string "%Y-%m-%d")))
+    (unless rows
+      (user-error "No headlines with SCHEDULED/DEADLINE timestamps in this buffer"))
+    (json-encode
+     (list (cons "$schema" "https://vega.github.io/schema/vega-lite/v5.json")
+           (cons "width" 640)
+           (cons "data"
+                 (list (cons "values"
+                             (apply #'vector
+                                    (mapcar (lambda (row)
+                                              (list (cons "task" (nth 0 row))
+                                                    (cons "start" (nth 1 row))
+                                                    (cons "end" (nth 2 row))
+                                                    (cons "state" (nth 3 row))))
+                                            rows)))))
+           (cons "layer"
+                 (vector
+                  ;; Durations, coloured by todo state.
+                  (list (cons "mark" "bar")
+                        (cons "encoding"
+                              (list (cons "y" (list (cons "field" "task")
+                                                    (cons "type" "nominal")
+                                                    (cons "sort" nil)))
+                                    (cons "x" (list (cons "field" "start")
+                                                    (cons "type" "temporal")))
+                                    (cons "x2" (list (cons "field" "end")
+                                                     (cons "type" "temporal")))
+                                    (cons "color"
+                                          (list (cons "field" "state")
+                                                (cons "type" "nominal")
+                                                (cons "scale"
+                                                      (list (cons "domain" ["todo" "done"])
+                                                            (cons "range" ["#4a7ebb" "#7eb87e"]))))))))
+                  ;; Today line.
+                  (list (cons "mark" (list (cons "type" "rule")
+                                           (cons "color" "crimson")))
+                        (cons "encoding"
+                              (list (cons "x" (list (cons "datum" today)
+                                                    (cons "type" "temporal"))))))))))))
+
+(defun my/org-gantt-export ()
+  "Render this Org buffer's planned headlines as a Gantt chart.
+Builds a Vega-Lite spec (`my/org-gantt--spec'), compiles it with
+vl-convert, and displays the PNG in *Vega View*."
+  (interactive)
+  (unless (my/vega--ensure)
+    (user-error "vl-convert missing -- install_vega kicked off in *vega-install*; retry once it finishes"))
+  (let* ((spec (my/org-gantt--spec))
+         (json-file (make-temp-file "org-gantt-" nil ".json"))
+         (svg-file (make-temp-file "org-gantt-" nil ".svg"))
+         (png-file (make-temp-file "org-gantt-" nil ".png")))
+    (with-temp-buffer
+      (insert spec)
+      (write-region (point-min) (point-max) json-file nil 'silent))
+    (shell-command (format "vl-convert vl2svg -i %s -o %s"
+                           (shell-quote-argument json-file)
+                           (shell-quote-argument svg-file)))
+    (delete-file json-file)
+    (shell-command (format "vl-convert svg2png -i %s -o %s"
+                           (shell-quote-argument svg-file)
+                           (shell-quote-argument png-file)))
+    (delete-file svg-file)
+    (let ((buf (get-buffer-create "*Vega View*")))
+      (with-current-buffer buf
+        (read-only-mode -1)
+        (erase-buffer)
+        (let ((img (create-image png-file 'png nil)))
+          (insert-image img))
+        (read-only-mode 1))
+      (display-buffer buf))
+    (delete-file png-file)))
+
+(after! org
+  (map! :map org-mode-map
+        :localleader
+        :desc "Gantt chart from planning lines" "G" #'my/org-gantt-export))
 
 
 
