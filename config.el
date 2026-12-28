@@ -685,7 +685,12 @@ the map.  In vault notes the binding is C-c l m."
   (setq obsidian-excluded-directories
         (list (expand-file-name my/obsidian-index-directory obsidian-directory)))
   (global-obsidian-mode 1)
-  (obsidian-backlinks-mode 1)
+  ;; NOTE: obsidian-backlinks-mode is deliberately NOT enabled eagerly:
+  ;; its body opens the *backlinks* side window on activation, which
+  ;; split every startup session next to *scratch* even when nothing
+  ;; obsidian-related had been requested.  C-c l B
+  ;; (obsidian-toggle-backlinks-panel) enables the mode -- and its
+  ;; live-update hook -- on first use instead.
   (map! :map obsidian-mode-map
         :localleader
         :desc "New note"         "n" #'obsidian-capture
