@@ -333,15 +333,34 @@ EXT (\"png\" or \"svg\") with mmdc, and display it in *Mermaid View*."
 
 
 (after! mermaid-mode
-  ;; Option A: user-local npm prefix or nvm binary
-  (setq mermaid-mmdc-location (expand-file-name "~/.local/npm-global/bin/mmdc")
-        mermaid-output-format "png") ; or "svg" if preferred
+  (setq mermaid-output-format "png") ; or "svg" if preferred
 
-  ;; Option B: Docker/Podman instead of host Node + Puppeteer
-  ;; (setq mermaid-mmdc-location "docker"
-  ;;       mermaid-flags (format "run --rm -u %d:%d -v /tmp:/tmp ghcr.io/mermaid-js/mermaid-cli/mermaid-cli"
-  ;;                             (user-uid) (user-gid)))
-  )
+  ;; Resolve mmdc, in decreasing order of preference:
+  ;; 1. `mmdc' in PATH;
+  ;; 2. failing that, `mmdc' under the npm `prefix' from ~/.npmrc;
+  ;; 3. failing that, Option B: Docker/Podman instead of host Node
+  ;;    + Puppeteer.
+  (let ((mmdc (executable-find "mmdc"))
+        (npmrc (expand-file-name "~/.npmrc")))
+    (unless mmdc
+      (when (file-readable-p npmrc)
+        (with-temp-buffer
+          (insert-file-contents npmrc)
+          (when (re-search-forward "^[ \t]*prefix[ \t]*=[ \t]*\\(.+?\\)[ \t]*$" nil t)
+            (let ((bin (expand-file-name "bin/mmdc" (match-string 1))))
+              (when (file-executable-p bin)
+                (setq mmdc bin)))))))
+    (cond
+     ;; Options A1/A2: a native mmdc binary.
+     (mmdc
+      (setq mermaid-mmdc-location mmdc
+            mermaid-flags ""))
+
+     ;; Option B: Docker/Podman instead of host Node + Puppeteer
+     (t
+      (setq mermaid-mmdc-location "docker"
+            mermaid-flags (format "run --rm -u %d:%d -v /tmp:/tmp ghcr.io/mermaid-js/mermaid-cli/mermaid-cli"
+                                  (user-uid) (user-gid)))))))
 
 
 
