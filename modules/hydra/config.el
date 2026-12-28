@@ -11,11 +11,11 @@
   "
 Obsidian Menu
 
-CONTACTS               CALENDAR               GTD/KANBAN           MIND MAPS
+CONTACTS               CALENDAR               GTD                  MIND MAPS
   c c: create            a c: calendar view     g a: agenda          m g: from note
   c i: import vCard      a s: sync CalDAV       g i: inbox           m p: render PNG
   c e: export vCard      a o: org calendar      g c: capture         m s: render SVG
-  c s: search                                   g k: kanban view     m o: open directory
+  c s: search                                                       m o: open directory
 
 QUIT
   q: quit hydra
@@ -33,11 +33,10 @@ QUIT
   ("a s" caldav-sync)
   ("a o" org-calendar-view)
 
-  ;; GTD/Kanban - prefix g
+  ;; GTD - prefix g
   ("g a" org-agenda)
   ("g i" (lambda () (interactive) (find-file "~/Documents/org/gtd/inbox.org")))
   ("g c" org-capture)
-  ("g k" (lambda () (interactive) (find-file "~/Documents/org/gtd/kanban.org") (org-kanban-mode 1)))
 
   ;; Mind Maps - prefix m (in-note Mermaid mind maps; the org-mind-map
   ;; Graphviz experiment is retired -- generators live in config.el)
