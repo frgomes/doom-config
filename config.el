@@ -93,14 +93,23 @@
   "Return the mmdc invocation prefix, honoring `mermaid-mode' settings.
 
 Single source of truth for every mmdc call in this config: uses
-`mermaid-mmdc-location' (falls back to PATH) and `mermaid-flags'."
+`mermaid-mmdc-location' (falls back to PATH) and `mermaid-flags'.
+A leading ~ in the location (the bash convention) is expanded to
+the home directory here: this config's shell call sites would
+survive an unquoted ~ (bash expands it), but shell-quoting freezes
+it, and the package's own call-process path has no shell to expand
+it at all."
   (require 'mermaid-mode nil t)
-  (string-trim
-   (format "%s %s"
-           (if (and (boundp 'mermaid-mmdc-location) mermaid-mmdc-location)
-               mermaid-mmdc-location
-             "mmdc")
-           (and (boundp 'mermaid-flags) mermaid-flags))))
+  (let ((loc (if (and (boundp 'mermaid-mmdc-location) mermaid-mmdc-location)
+                 mermaid-mmdc-location
+               "mmdc")))
+    (string-trim
+     (format "%s %s"
+             ;; Conditional on a leading ~: a bare expand-file-name
+             ;; would also resolve relative names ("docker", "mmdc")
+             ;; against `default-directory', which is not wanted.
+             (if (string-prefix-p "~" loc) (expand-file-name loc) loc)
+             (and (boundp 'mermaid-flags) mermaid-flags)))))
 
 (defun my/markdown-mermaid-render (ext)
   "Extract the Mermaid/Mermaid-Lite code block at point, compile to
