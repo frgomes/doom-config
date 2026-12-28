@@ -2,7 +2,9 @@
 ;; Diagrams and charts: Mermaid/Vega extraction, mmdc and vl-convert
 ;; resolution, rendering, the offline markdown-preview interceptor, the
 ;; Org-to-Gantt exporter, and the mermaid-mode/json-mode/markdown-mode/
-;; org-mode keybindings.
+;; org-mode keybindings.  SVG is the preferred output format
+;; (preview refs, Gantt export, mermaid-mode's own compile path);
+;; PNG stays one key away in the interactive viewers.
 
 ;; --- Diagrams and Charts (Markdown / Mermaid / Vega) ---
 ;; NOTE: `markdown-command' is owned by the Doom markdown module
@@ -296,25 +298,27 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
   (interactive)
   (my/markdown-vega-view-render "svg"))
 
+;; SVG is the preferred format, so it takes the default (lowercase)
+;; keys; PNG stays one key up.
 (after! json-mode
   (map! :map json-mode-map
         :localleader
-        :desc "View Vega Chart (PNG)" "v" #'my/markdown-vega-view-png
-        :desc "View Vega Chart (SVG)" "V" #'my/markdown-vega-view-svg))
+        :desc "View Vega Chart (SVG)" "v" #'my/markdown-vega-view-svg
+        :desc "View Vega Chart (PNG)" "V" #'my/markdown-vega-view-png))
 
 (after! markdown-mode
   (map! :map markdown-mode-map
         :localleader
-        :desc "View Embedded Vega (PNG)"    "v" #'my/markdown-vega-view-png
-        :desc "View Embedded Vega (SVG)"    "V" #'my/markdown-vega-view-svg
-        :desc "View Embedded Mermaid (PNG)" "d" #'my/markdown-mermaid-view-png
-        :desc "View Embedded Mermaid (SVG)" "D" #'my/markdown-mermaid-view-svg))
+        :desc "View Embedded Vega (SVG)"    "v" #'my/markdown-vega-view-svg
+        :desc "View Embedded Vega (PNG)"    "V" #'my/markdown-vega-view-png
+        :desc "View Embedded Mermaid (SVG)" "d" #'my/markdown-mermaid-view-svg
+        :desc "View Embedded Mermaid (PNG)" "D" #'my/markdown-mermaid-view-png))
 
 (defvar my/markdown-local-tmp-files nil
-  "Tracks all local temporary PNG files generated during offline markdown previews.")
+  "Tracks the temporary image files written during offline previews.")
 
 (defun my/markdown-filter-compile-embedded-blocks (string)
-  "Processor that transforms both Vega and Mermaid code blocks into inline PNG references."
+  "Processor that transforms both Vega and Mermaid code blocks into inline SVG references."
   (let ((processed-str string)
         (start-pos 0))
     
@@ -330,10 +334,9 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
           (let* ((indent (match-string 1 processed-str))
                  (vega-code (match-string 2 processed-str))
                  (svg-file (make-temp-file "emacs-vega-local-" nil ".svg"))
-                 (png-file (make-temp-file "emacs-vega-local-" nil ".png"))
                  (replacement-link ""))
         
-            (push png-file my/markdown-local-tmp-files)
+            (push svg-file my/markdown-local-tmp-files)
         
             ;; Compile the spec to SVG: vl2svg for Vega-Lite, vg2svg
             ;; for plain Vega (see `my/vega--lite-spec-p').  vl-convert
@@ -349,13 +352,7 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
                                      (shell-quote-argument svg-file)))
               (delete-file json-file))
         
-            ;; Render SVG to high-res PNG
-            (shell-command (format "vl-convert svg2png -i %s -o %s"
-                                   (shell-quote-argument svg-file)
-                                   (shell-quote-argument png-file)))
-            (delete-file svg-file)
-        
-            (setq replacement-link (format "\n%s![Vega Chart](file://%s)\n" indent png-file))
+            (setq replacement-link (format "\n%s![Vega Chart](file://%s)\n" indent svg-file))
             (setq processed-str (replace-match replacement-link t t processed-str))
             (setq start-pos (+ (match-beginning 0) (length replacement-link))))))
       (unless vega-ready
@@ -373,10 +370,10 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
       (let* ((indent (match-string 1 processed-str))
              (mermaid-code (match-string 2 processed-str))
              (tmp-mmd-file (make-temp-file "emacs-mermaid-local-" nil ".mmd"))
-             (png-file (make-temp-file "emacs-mermaid-local-" nil ".png"))
+             (svg-file (make-temp-file "emacs-mermaid-local-" nil ".svg"))
              (replacement-link ""))
         
-        (push png-file my/markdown-local-tmp-files)
+        (push svg-file my/markdown-local-tmp-files)
         
         ;; Save raw text block context to a temporary definition layout file
         (with-temp-buffer
@@ -388,10 +385,10 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
         (shell-command (format "%s -i %s -o %s -b transparent" 
                                (my/mmdc-base-command)
                                (shell-quote-argument tmp-mmd-file) 
-                               (shell-quote-argument png-file)))
+                               (shell-quote-argument svg-file)))
         (delete-file tmp-mmd-file)
         
-        (setq replacement-link (format "\n%s![Mermaid Chart](file://%s)\n" indent png-file))
+        (setq replacement-link (format "\n%s![Mermaid Chart](file://%s)\n" indent svg-file))
         (setq processed-str (replace-match replacement-link t t processed-str))
         (setq start-pos (+ (match-beginning 0) (length replacement-link)))))
 
@@ -538,15 +535,15 @@ Row order is buffer order (the spec disables Vega-Lite's y sort)."
 
 (defun my/org-gantt-export ()
   "Render this Org buffer's planned headlines as a Gantt chart.
-Builds a Vega-Lite spec (`my/org-gantt--spec'), compiles it with
-vl-convert, and displays the PNG in *Vega View*."
+Builds a Vega-Lite spec (`my/org-gantt--spec'), compiles it to SVG
+with vl-convert -- the preferred format -- and displays it in
+*Vega View*."
   (interactive)
   (unless (my/vega--ensure)
     (user-error "vl-convert missing -- install_vega kicked off in *vega-install*; retry once it finishes"))
   (let* ((spec (my/org-gantt--spec))
          (json-file (make-temp-file "org-gantt-" nil ".json"))
-         (svg-file (make-temp-file "org-gantt-" nil ".svg"))
-         (png-file (make-temp-file "org-gantt-" nil ".png")))
+         (svg-file (make-temp-file "org-gantt-" nil ".svg")))
     (with-temp-buffer
       (insert spec)
       (write-region (point-min) (point-max) json-file nil 'silent))
@@ -554,19 +551,15 @@ vl-convert, and displays the PNG in *Vega View*."
                            (shell-quote-argument json-file)
                            (shell-quote-argument svg-file)))
     (delete-file json-file)
-    (shell-command (format "vl-convert svg2png -i %s -o %s"
-                           (shell-quote-argument svg-file)
-                           (shell-quote-argument png-file)))
-    (delete-file svg-file)
     (let ((buf (get-buffer-create "*Vega View*")))
       (with-current-buffer buf
         (read-only-mode -1)
         (erase-buffer)
-        (let ((img (create-image png-file 'png nil)))
+        (let ((img (create-image svg-file 'svg nil)))
           (insert-image img))
         (read-only-mode 1))
       (display-buffer buf))
-    (delete-file png-file)))
+    (delete-file svg-file)))
 
 (after! org
   (map! :map org-mode-map
@@ -582,9 +575,10 @@ vl-convert, and displays the PNG in *Vega View*."
   ;; mermaid-mode buffers) derives mmdc's -o argument by CONCATENATING
   ;; (file-name-sans-extension input) with this variable, and mmdc
   ;; rejects -o values whose extension is not md/svg/png/pdf -- a
-  ;; dotless "png" would yield "-o notepng" -> "argument invalid".
-  ;; Or use ".svg" if preferred.
-  (setq mermaid-output-format ".png")
+  ;; dotless "svg" would yield "-o notesvg" -> "argument invalid".
+  ;; SVG is the preferred format, so the package's own compile path
+  ;; emits it too.
+  (setq mermaid-output-format ".svg")
 
   ;; Resolve mmdc, in decreasing order of preference:
   ;; 1. `mmdc' in PATH;
