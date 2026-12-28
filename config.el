@@ -1,8 +1,7 @@
 ;;; $DOOMDIR/config.el -*- lexical-binding: t; -*-
 
-;; Thin shell: everything thematic lives under modules/.  The split
-;; happened 2026-12-28 when this file outgrew ~1000 lines; the sections
-;; moved verbatim into modules/config/{ui,diagrams,obsidian,lsp,tools}.el.
+;; Thin shell: everything thematic lives under
+;; modules/config/{ui,diagrams,obsidian,lsp,tools}.el.
 ;;
 ;; Load order matters:
 ;;   diagrams before obsidian -- the mindmap generator calls the

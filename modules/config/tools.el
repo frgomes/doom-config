@@ -13,10 +13,8 @@
 
 ;; --- Language Specifics ---
 ;; Scala/Metals: the JDK comes from PATH (here mise-managed, with
-;; JAVA_HOME set alongside it); the old hardcoded ~/tools/jdk-11 symlink
-;; is gone, and `lsp-metals-java-home' was dead anyway -- nothing in the
-;; doom+ scala module or lsp reads it.  When java is missing, fail with
-;; a clear error instead of letting Metals die cryptically.
+;; JAVA_HOME set alongside it).  When java is missing, fail with a clear
+;; error instead of letting Metals die cryptically.
 (after! scala
   (unless (executable-find "java")
     (error "Scala/Metals: no `java' on PATH -- run `mise use java@lts' or set JAVA_HOME")))
@@ -27,7 +25,6 @@
 ;; Agenda Logic: only active TODO sources, kept lean for performance.
 ;; NOTE: modules/kanban (loaded later) overrides this with the full GTD
 ;; list at load time; this remains as the fallback should it be disabled.
-;; Pruned 2026-12-28: todo.org and gtd/kanban.org never existed here.
 (setq org-agenda-files
       (list (expand-file-name "gtd/inbox.org" org-directory)))
 

@@ -14,7 +14,7 @@ Obsidian Menu
 CONTACTS               CALENDAR               GTD                  MIND MAPS
   c c: create            a c: calendar view     g a: agenda          m g: from note
   c i: import vCard      a s: sync CalDAV       g i: inbox           m p: render PNG
-  c e: export vCard      a o: org calendar      g c: capture         m s: render SVG
+  c e: export vCard                            g c: capture         m s: render SVG
   c s: search                                                       m o: open directory
 
 QUIT
@@ -30,16 +30,15 @@ QUIT
 
   ;; Calendar - prefix a
   ("a c" calendar)
-  ("a s" caldav-sync)
-  ("a o" org-calendar-view)
+  ("a s" org-caldav-sync)
 
   ;; GTD - prefix g
   ("g a" org-agenda)
   ("g i" (lambda () (interactive) (find-file "~/Documents/org/gtd/inbox.org")))
   ("g c" org-capture)
 
-  ;; Mind Maps - prefix m (in-note Mermaid mind maps; the org-mind-map
-  ;; Graphviz experiment is retired -- generators live in config.el)
+  ;; Mind Maps - prefix m (in-note Mermaid mind maps; generators in
+  ;; modules/config/obsidian.el)
   ("m g" my/obsidian-mindmap-from-note)
   ("m p" my/markdown-mermaid-view-png)
   ("m s" my/markdown-mermaid-view-svg)

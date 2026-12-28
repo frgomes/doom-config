@@ -1,14 +1,8 @@
 ;;; kanban.el - GTD configuration
 ;;
 ;; Pure core-org GTD: capture templates, agenda files, refile targets,
-;; GTD agenda settings and the C-c g keys.  The kanban board
-;; (org-kanban) and the grouped agenda (org-super-agenda) were pruned
-;; 2026-12-28 -- neither package was ever loadable (org-kanban's
-;; package! died with the org-roam/second-brain stack in cd8e648;
-;; org-super-agenda was only ever referenced, never declared), so both
-;; after! blocks -- with their org-todo-keywords and "g" agenda view --
-;; were dead code.  The gtd/*.org files use plain headlines and
-;; timestamps, so nothing needed them.
+;; GTD agenda settings and the C-c g keys.  The gtd/*.org files use
+;; plain headlines and timestamps.
 
 ;; GTD capture templates
 (after! org-capture
@@ -33,8 +27,7 @@
 ;; Refile targets
 (setq org-refile-targets
       '(("~/Documents/org/gtd/tasks.org" :maxlevel . 3)
-        ("~/Documents/org/gtd/projects.org" :maxlevel . 3)
-        ("~/Documents/org/gtd/someday.org" :level . 1)))
+        ("~/Documents/org/gtd/projects.org" :maxlevel . 3)))
 
 ;; GTD settings
 (setq org-agenda-skip-scheduled-if-done t)

@@ -106,10 +106,10 @@ Refreshes obsidian.el's vault cache afterwards."
     index-file))
 
 ;;; Mind maps from notes (Mermaid) ------------------------------------------
-;; The org-mind-map/Graphviz experiment is retired: mind maps now live
-;; inside the notes themselves as Mermaid `mindmap' blocks -- plain-text
-;; artifacts the Obsidian app renders natively and Emacs renders through
-;; the same mmdc pipeline as any other Mermaid block (C-c l d).
+;; Mind maps live inside the notes themselves as Mermaid `mindmap'
+;; blocks -- plain-text artifacts the Obsidian app renders natively and
+;; Emacs renders through the same mmdc pipeline as any other Mermaid
+;; block (C-c l d).
 ;;
 ;; Mermaid's mindmap grammar treats ASCII ()[]{} as shape delimiters
 ;; (`Foo (bar)' would render as a node labelled only "bar") and decodes
