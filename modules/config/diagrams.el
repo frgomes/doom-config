@@ -1,0 +1,360 @@
+;;; modules/config/diagrams.el -*- lexical-binding: t; -*-
+;; Diagrams and charts: Mermaid/Vega extraction, mmdc resolution and
+;; rendering, the offline markdown-preview interceptor, and the
+;; mermaid-mode/json-mode/markdown-mode keybindings.
+
+;; --- Diagrams and Charts (Markdown / Mermaid / Vega) ---
+;; NOTE: `markdown-command' is owned by the Doom markdown module
+;; (`+markdown-compile` tries marked first, then pandoc/multimarkdown/markdown).
+
+(defun my/extract-inner-mermaid-block ()
+  "Extract and return the raw inner text of the fenced Mermaid block at point."
+  (interactive)
+  (let ((orig-point (point))
+        block-start block-end)
+    (save-excursion
+      ;; 1. Locate the inner block start (scan upward)
+      (goto-char orig-point)
+      (end-of-line) ; Ensures match if cursor is sitting on the opening fence line itself
+      (if (re-search-backward "^[ \t]*```mermaid[ \t]*$" nil t)
+          (progn
+            (forward-line 1)
+            (beginning-of-line)
+            (setq block-start (point)))
+        (user-error "Could not find matching opening ```mermaid fence"))
+
+      ;; 2. Locate the inner block end (scan downward)
+      (goto-char orig-point)
+      (forward-line 1)
+      (if (re-search-forward "^[ \t]*```[ \t]*$" nil t)
+          (progn
+            (beginning-of-line)
+            (setq block-end (point)))
+        (user-error "Could not find matching closing ``` fence"))
+
+      ;; 3. Extract and return the clean string payload
+      (if (and block-start block-end (< block-start block-end))
+          (let ((inner-content (buffer-substring-no-properties block-start block-end)))
+            (message "Successfully extracted inner Mermaid block.")
+            inner-content)
+        (user-error "Calculated block markers are invalid or empty")))))
+
+(defun my/extract-inner-vega-block ()
+  "Extract and return the raw inner text of the fenced Vega block at point."
+  (interactive)
+  (let ((orig-point (point))
+        block-start block-end)
+    (save-excursion
+      ;; 1. Locate the inner block start (scan upward)
+      (goto-char orig-point)
+      (end-of-line) ; Ensures match if cursor is sitting on the opening fence line itself
+      (if (re-search-backward "^[ \t]*```\\(?:vega-lite\\|vega\\)[ \t]*$" nil t)
+          (progn
+            (forward-line 1)
+            (beginning-of-line)
+            (setq block-start (point)))
+        (user-error "Could not find matching opening ```vega fence"))
+
+      ;; 2. Locate the inner block end (scan downward)
+      (goto-char orig-point)
+      (forward-line 1)
+      (if (re-search-forward "^[ \t]*```[ \t]*$" nil t)
+          (progn
+            (beginning-of-line)
+            (setq block-end (point)))
+        (user-error "Could not find matching closing ``` fence"))
+
+      ;; 3. Extract and return the clean string payload
+      (if (and block-start block-end (< block-start block-end))
+          (let ((inner-content (buffer-substring-no-properties block-start block-end)))
+            (message "Successfully extracted inner Vega block.")
+            inner-content)
+        (user-error "Calculated block markers are invalid or empty")))))
+
+(defun my/mmdc-base-command ()
+  "Return the mmdc invocation prefix, honoring `mermaid-mode' settings.
+
+Single source of truth for every mmdc call in this config: uses
+`mermaid-mmdc-location' (falls back to PATH) and `mermaid-flags'.
+A leading ~ in the location (the bash convention) is expanded to
+the home directory here: this config's shell call sites would
+survive an unquoted ~ (bash expands it), but shell-quoting freezes
+it, and the package's own call-process path has no shell to expand
+it at all."
+  (require 'mermaid-mode nil t)
+  (let ((loc (if (and (boundp 'mermaid-mmdc-location) mermaid-mmdc-location)
+                 mermaid-mmdc-location
+               "mmdc")))
+    (string-trim
+     (format "%s %s"
+             ;; Conditional on a leading ~: a bare expand-file-name
+             ;; would also resolve relative names ("docker", "mmdc")
+             ;; against `default-directory', which is not wanted.
+             (if (string-prefix-p "~" loc) (expand-file-name loc) loc)
+             (and (boundp 'mermaid-flags) mermaid-flags)))))
+
+(defun my/markdown-mermaid-render (ext)
+  "Extract the Mermaid/Mermaid-Lite code block at point, compile to
+EXT (\"png\" or \"svg\") with mmdc, and display it in *Mermaid View*."
+  (interactive)
+  (let ((mermaid-str nil)
+        (img-file (make-temp-file "emacs-mermaid-" nil (concat "." ext)))
+        (mmd-file (make-temp-file "emacs-mermaid-" nil ".mmd")))
+
+    ;; 1. Context Detection
+    (cond
+     ;; Scenario A: Inside a Markdown buffer (Using outsourced clean function)
+     ((derived-mode-p 'markdown-mode)
+      (unless (markdown-code-block-at-point-p)
+        ;; `markdown-code-block-at-point-p' relies on fontification, but
+        ;; jit-lock defers it until redisplay -- freshly inserted blocks
+        ;; (see `my/obsidian-mindmap-from-note') and batch sessions are
+        ;; not fontified yet.  Fontify once and re-check; the extractor
+        ;; itself is pure regex/point scanning.
+        (font-lock-ensure))
+      (if (markdown-code-block-at-point-p)
+          (setq mermaid-str (my/extract-inner-mermaid-block))
+        (user-error "Cursor is not pointing inside a code block")))
+
+     ;; Scenario B: Fallback to pure mermaid buffer logic
+     ((derived-mode-p 'mermaid-mode)
+      (setq mermaid-str (buffer-substring-no-properties (point-min) (point-max))))
+
+     (t (user-error "Unsupported buffer environment mode")))
+
+    ;; 2. The Core Compilation Pipeline
+    (when (and mermaid-str (not (string-empty-p (string-trim mermaid-str))))
+      (with-temp-buffer
+        (insert mermaid-str)
+        (write-region (point-min) (point-max) mmd-file nil 'silent))
+
+      (let ((shell-command-switch "-ic"))
+        (shell-command (format "export PUPPETEER_ARROW_ARGS='[\"--no-sandbox\", \"--disable-setuid-sandbox\"]'; %s -i %s -o %s -b transparent"
+                               (my/mmdc-base-command)
+                               (shell-quote-argument mmd-file)
+                               (shell-quote-argument img-file))))
+      (delete-file mmd-file)
+
+      ;; 3. Native Buffer Presentation
+      (let ((buf (get-buffer-create "*Mermaid View*")))
+        (with-current-buffer buf
+          (read-only-mode -1)
+          (erase-buffer)
+          (let ((img (create-image img-file (intern ext) nil)))
+            (insert-image img))
+          (read-only-mode 1))
+        (display-buffer buf))
+      (delete-file img-file))))
+
+(defun my/markdown-mermaid-view-png ()
+  "Extract the Mermaid/Mermaid-Lite code block at point, compile to PNG, and display it."
+  (interactive)
+  (my/markdown-mermaid-render "png"))
+
+(defun my/markdown-mermaid-view-svg ()
+  "Extract the Mermaid/Mermaid-Lite code block at point, compile to SVG, and display it."
+  (interactive)
+  (my/markdown-mermaid-render "svg"))
+
+(defun my/markdown-vega-view-png ()
+  "Extract the Vega/Vega-Lite code block at point, compile to PNG, and display it."
+  (interactive)
+  (let ((vega-str nil)
+        (vega-file (make-temp-file "emacs-vega-" nil ".json"))
+        (png-file  (make-temp-file "emacs-vega-" nil ".png"))
+        (svg-file  (make-temp-file "emacs-vega-" nil ".svg")))
+    
+    ;; 1. Context Detection
+    (cond
+     ;; Scenario A: Inside a Markdown buffer (Using outsourced clean function)
+     ((derived-mode-p 'markdown-mode)
+      (if (markdown-code-block-at-point-p)
+          (setq vega-str (my/extract-inner-vega-block))
+        (user-error "Cursor is not pointing inside a code block")))
+     
+     ;; Scenario B: Fallback to pure JSON buffer logic
+     ((derived-mode-p 'json-mode)
+      (setq vega-str (buffer-substring-no-properties (point-min) (point-max))))
+     
+     (t (user-error "Unsupported buffer environment mode")))
+
+
+
+    ;; 2. The Core Compilation Pipeline
+    (when (and vega-str (not (string-empty-p (string-trim vega-str))))
+      (with-temp-buffer
+        (insert vega-str)
+        (write-region (point-min) (point-max) vega-file nil 'silent))
+
+      (shell-command (format "vl2svg %s %s" 
+                             (shell-quote-argument vega-file) 
+                             (shell-quote-argument svg-file)))
+      (delete-file vega-file)
+
+      (shell-command (format "resvg-cli %s %s" 
+                             (shell-quote-argument svg-file) 
+                             (shell-quote-argument png-file)))
+      (delete-file svg-file)
+      
+      ;; 3. Native Buffer Presentation
+      (let ((buf (get-buffer-create "*Vega View*")))
+        (with-current-buffer buf
+          (read-only-mode -1)
+          (erase-buffer)
+          (let ((img (create-image png-file 'png nil)))
+            (insert-image img))
+          (read-only-mode 1))
+        (display-buffer buf))
+      (delete-file png-file))))
+
+(after! json-mode
+  (map! :map json-mode-map
+        :localleader
+        :desc "View Vega Chart (PNG)" "v" #'my/markdown-vega-view-png))
+
+(after! markdown-mode
+  (map! :map markdown-mode-map
+        :localleader
+        :desc "View Embedded Vega (PNG)"    "v" #'my/markdown-vega-view-png
+        :desc "View Embedded Mermaid (PNG)" "d" #'my/markdown-mermaid-view-png))
+
+(defvar my/markdown-local-tmp-files nil
+  "Tracks all local temporary PNG files generated during offline markdown previews.")
+
+(defun my/markdown-filter-compile-embedded-blocks (string)
+  "Processor that transforms both Vega and Mermaid code blocks into inline PNG references."
+  (let ((processed-str string)
+        (start-pos 0))
+    
+    ;; ==========================================
+    ;; LOOP 1: Process Vega & Vega-Lite Blocks
+    ;; ==========================================
+    (while (string-match "^\\([ \t]*\\)```\\(?:vega-lite\\|vega\\)\n\\(\\(?:.\\|\n\\)*?\\)```" processed-str start-pos)
+      (let* ((indent (match-string 1 processed-str))
+             (vega-code (match-string 2 processed-str))
+             (svg-file (make-temp-file "emacs-vega-local-" nil ".svg"))
+             (png-file (make-temp-file "emacs-vega-local-" nil ".png"))
+             (replacement-link ""))
+        
+        (push png-file my/markdown-local-tmp-files)
+        
+        ;; Compile Vega JSON to SVG
+        (with-temp-buffer
+          (insert vega-code)
+          (shell-command-on-region (point-min) (point-max) "vl2svg" nil t)
+          (write-region (point-min) (point-max) svg-file nil 'silent))
+        
+        ;; Render SVG to high-res PNG
+        (shell-command (format "resvg-cli %s %s" 
+                               (shell-quote-argument svg-file) 
+                               (shell-quote-argument png-file)))
+        (delete-file svg-file)
+        
+        (setq replacement-link (format "\n%s![Vega Chart](file://%s)\n" indent png-file))
+        (setq processed-str (replace-match replacement-link t t processed-str))
+        (setq start-pos (+ (match-beginning 0) (length replacement-link)))))
+
+    ;; Reset cursor position for the second parsing engine sweep
+    (setq start-pos 0)
+
+    ;; ==========================================
+    ;; LOOP 2: Process Mermaid Syntax Blocks
+    ;; ==========================================
+    (while (string-match "^\\([ \t]*\\)```mermaid\n\\(\\(?:.\\|\n\\)*?\\)
+```" processed-str start-pos)
+      (let* ((indent (match-string 1 processed-str))
+             (mermaid-code (match-string 2 processed-str))
+             (tmp-mmd-file (make-temp-file "emacs-mermaid-local-" nil ".mmd"))
+             (png-file (make-temp-file "emacs-mermaid-local-" nil ".png"))
+             (replacement-link ""))
+        
+        (push png-file my/markdown-local-tmp-files)
+        
+        ;; Save raw text block context to a temporary definition layout file
+        (with-temp-buffer
+          (insert mermaid-code)
+          (write-region (point-min) (point-max) tmp-mmd-file nil 'silent))
+        
+        ;; Execute the local mermaid-cli binary pipeline tool natively
+        ;; Note: We set background transparent (-b transparent) to cleanly blend with browser theme modes
+        (shell-command (format "%s -i %s -o %s -b transparent" 
+                               (my/mmdc-base-command)
+                               (shell-quote-argument tmp-mmd-file) 
+                               (shell-quote-argument png-file)))
+        (delete-file tmp-mmd-file)
+        
+        (setq replacement-link (format "\n%s![Mermaid Chart](file://%s)\n" indent png-file))
+        (setq processed-str (replace-match replacement-link t t processed-str))
+        (setq start-pos (+ (match-beginning 0) (length replacement-link)))))
+
+    processed-str))
+
+;; --- Safe Offline Preview Interceptor Engine ---
+
+(defun my/markdown-preview-offline-embedded-advice (orig-fun &rest args)
+  "Intercept markdown-preview to process both Vega and Mermaid blocks safely inside a clean workspace container."
+  (let* ((original-buffer (current-buffer))
+         (original-file (buffer-file-name))
+         (working-buf (generate-new-buffer " *markdown-embedded-export*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer working-buf
+            (insert-buffer-substring-no-properties original-buffer)
+            (markdown-mode)
+            (setq buffer-file-name original-file)
+            
+            ;; Execute the dual-loop text transformer sequence
+            (let ((modified-text (my/markdown-filter-compile-embedded-blocks (buffer-string))))
+              (erase-buffer)
+              (insert modified-text))
+            
+            (apply orig-fun args)))
+      
+      (when (buffer-live-p working-buf)
+        (kill-buffer working-buf)))))
+
+;; Re-attach cleanly on config reloads
+(advice-remove 'markdown-preview #'my/markdown-preview-offline-embedded-advice)
+
+;; Attach the new multi-engine pipeline to the preview handler
+(advice-add 'markdown-preview :around #'my/markdown-preview-offline-embedded-advice)
+
+
+
+
+
+(after! mermaid-mode
+  ;; NOTE the leading dot: `mermaid-compile-file' (C-c C-c/f/b/r in
+  ;; mermaid-mode buffers) derives mmdc's -o argument by CONCATENATING
+  ;; (file-name-sans-extension input) with this variable, and mmdc
+  ;; rejects -o values whose extension is not md/svg/png/pdf -- a
+  ;; dotless "png" would yield "-o notepng" -> "argument invalid".
+  ;; Or use ".svg" if preferred.
+  (setq mermaid-output-format ".png")
+
+  ;; Resolve mmdc, in decreasing order of preference:
+  ;; 1. `mmdc' in PATH;
+  ;; 2. failing that, `mmdc' under the npm `prefix' from ~/.npmrc;
+  ;; 3. failing that, Option B: Docker/Podman instead of host Node
+  ;;    + Puppeteer.
+  (let ((mmdc (executable-find "mmdc"))
+        (npmrc (expand-file-name "~/.npmrc")))
+    (unless mmdc
+      (when (file-readable-p npmrc)
+        (with-temp-buffer
+          (insert-file-contents npmrc)
+          (when (re-search-forward "^[ \t]*prefix[ \t]*=[ \t]*\\(.+?\\)[ \t]*$" nil t)
+            (let ((bin (expand-file-name "bin/mmdc" (match-string 1))))
+              (when (file-executable-p bin)
+                (setq mmdc bin)))))))
+    (cond
+     ;; Options A1/A2: a native mmdc binary.
+     (mmdc
+      (setq mermaid-mmdc-location mmdc
+            mermaid-flags ""))
+
+     ;; Option B: Docker/Podman instead of host Node + Puppeteer
+     (t
+      (setq mermaid-mmdc-location "docker"
+            mermaid-flags (format "run --rm -u %d:%d -v /tmp:/tmp ghcr.io/mermaid-js/mermaid-cli/mermaid-cli"
+                                  (user-uid) (user-gid)))))))
