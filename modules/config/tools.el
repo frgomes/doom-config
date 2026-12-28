@@ -24,11 +24,12 @@
 ;; --- Org (Obsidian) ---
 (setq org-directory "~/Documents/org/")
 
-;; Agenda Logic: only active TODO sources, kept lean for performance
+;; Agenda Logic: only active TODO sources, kept lean for performance.
+;; NOTE: modules/kanban (loaded later) overrides this with the full GTD
+;; list at load time; this remains as the fallback should it be disabled.
+;; Pruned 2026-12-28: todo.org and gtd/kanban.org never existed here.
 (setq org-agenda-files
-      (list (expand-file-name "todo.org" org-directory)
-            (expand-file-name "gtd/inbox.org" org-directory)
-            (expand-file-name "gtd/kanban.org" org-directory)))
+      (list (expand-file-name "gtd/inbox.org" org-directory)))
 
 ;; --- Projectile Configuration ---
 (after! projectile
