@@ -333,7 +333,13 @@ EXT (\"png\" or \"svg\") with mmdc, and display it in *Mermaid View*."
 
 
 (after! mermaid-mode
-  (setq mermaid-output-format "png") ; or "svg" if preferred
+  ;; NOTE the leading dot: `mermaid-compile-file' (C-c C-c/f/b/r in
+  ;; mermaid-mode buffers) derives mmdc's -o argument by CONCATENATING
+  ;; (file-name-sans-extension input) with this variable, and mmdc
+  ;; rejects -o values whose extension is not md/svg/png/pdf -- a
+  ;; dotless "png" would yield "-o notepng" -> "argument invalid".
+  ;; Or use ".svg" if preferred.
+  (setq mermaid-output-format ".png")
 
   ;; Resolve mmdc, in decreasing order of preference:
   ;; 1. `mmdc' in PATH;
