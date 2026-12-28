@@ -5,6 +5,10 @@
 ;; Optimized for Plasma 6 Nerd Fonts
 (package! unicode-fonts)
 
+;; --- Diagrams and Charts ---
+(package! vega-view
+  :recipe (:host github :repo "applied-science/emacs-vega-view"))
+
 ;; LEAN 4 mode
 (package! lean4-mode
   :recipe (:host github

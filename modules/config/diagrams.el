@@ -1,9 +1,9 @@
 ;;; modules/config/diagrams.el -*- lexical-binding: t; -*-
-;; Diagrams and charts: Mermaid extraction, mmdc resolution and
+;; Diagrams and charts: Mermaid/Vega extraction, mmdc resolution and
 ;; rendering, the offline markdown-preview interceptor, and the
-;; mermaid-mode/markdown-mode keybindings.
+;; mermaid-mode/json-mode/markdown-mode keybindings.
 
-;; --- Diagrams and Charts (Markdown / Mermaid) ---
+;; --- Diagrams and Charts (Markdown / Mermaid / Vega) ---
 ;; NOTE: `markdown-command' is owned by the Doom markdown module
 ;; (`+markdown-compile` tries marked first, then pandoc/multimarkdown/markdown).
 
@@ -36,6 +36,38 @@
       (if (and block-start block-end (< block-start block-end))
           (let ((inner-content (buffer-substring-no-properties block-start block-end)))
             (message "Successfully extracted inner Mermaid block.")
+            inner-content)
+        (user-error "Calculated block markers are invalid or empty")))))
+
+(defun my/extract-inner-vega-block ()
+  "Extract and return the raw inner text of the fenced Vega block at point."
+  (interactive)
+  (let ((orig-point (point))
+        block-start block-end)
+    (save-excursion
+      ;; 1. Locate the inner block start (scan upward)
+      (goto-char orig-point)
+      (end-of-line) ; Ensures match if cursor is sitting on the opening fence line itself
+      (if (re-search-backward "^[ \t]*```\\(?:vega-lite\\|vega\\)[ \t]*$" nil t)
+          (progn
+            (forward-line 1)
+            (beginning-of-line)
+            (setq block-start (point)))
+        (user-error "Could not find matching opening ```vega fence"))
+
+      ;; 2. Locate the inner block end (scan downward)
+      (goto-char orig-point)
+      (forward-line 1)
+      (if (re-search-forward "^[ \t]*```[ \t]*$" nil t)
+          (progn
+            (beginning-of-line)
+            (setq block-end (point)))
+        (user-error "Could not find matching closing ``` fence"))
+
+      ;; 3. Extract and return the clean string payload
+      (if (and block-start block-end (< block-start block-end))
+          (let ((inner-content (buffer-substring-no-properties block-start block-end)))
+            (message "Successfully extracted inner Vega block.")
             inner-content)
         (user-error "Calculated block markers are invalid or empty")))))
 
@@ -124,21 +156,114 @@ EXT (\"png\" or \"svg\") with mmdc, and display it in *Mermaid View*."
   (interactive)
   (my/markdown-mermaid-render "svg"))
 
+(defun my/markdown-vega-view-png ()
+  "Extract the Vega/Vega-Lite code block at point, compile to PNG, and display it."
+  (interactive)
+  (let ((vega-str nil)
+        (vega-file (make-temp-file "emacs-vega-" nil ".json"))
+        (png-file  (make-temp-file "emacs-vega-" nil ".png"))
+        (svg-file  (make-temp-file "emacs-vega-" nil ".svg")))
+    
+    ;; 1. Context Detection
+    (cond
+     ;; Scenario A: Inside a Markdown buffer (Using outsourced clean function)
+     ((derived-mode-p 'markdown-mode)
+      (if (markdown-code-block-at-point-p)
+          (setq vega-str (my/extract-inner-vega-block))
+        (user-error "Cursor is not pointing inside a code block")))
+     
+     ;; Scenario B: Fallback to pure JSON buffer logic
+     ((derived-mode-p 'json-mode)
+      (setq vega-str (buffer-substring-no-properties (point-min) (point-max))))
+     
+     (t (user-error "Unsupported buffer environment mode")))
+
+
+
+    ;; 2. The Core Compilation Pipeline
+    (when (and vega-str (not (string-empty-p (string-trim vega-str))))
+      (with-temp-buffer
+        (insert vega-str)
+        (write-region (point-min) (point-max) vega-file nil 'silent))
+
+      (shell-command (format "vl-convert vl2svg -i %s -o %s"
+                             (shell-quote-argument vega-file)
+                             (shell-quote-argument svg-file)))
+      (delete-file vega-file)
+
+      (shell-command (format "vl-convert svg2png -i %s -o %s"
+                             (shell-quote-argument svg-file)
+                             (shell-quote-argument png-file)))
+      (delete-file svg-file)
+      
+      ;; 3. Native Buffer Presentation
+      (let ((buf (get-buffer-create "*Vega View*")))
+        (with-current-buffer buf
+          (read-only-mode -1)
+          (erase-buffer)
+          (let ((img (create-image png-file 'png nil)))
+            (insert-image img))
+          (read-only-mode 1))
+        (display-buffer buf))
+      (delete-file png-file))))
+
+(after! json-mode
+  (map! :map json-mode-map
+        :localleader
+        :desc "View Vega Chart (PNG)" "v" #'my/markdown-vega-view-png))
+
 (after! markdown-mode
   (map! :map markdown-mode-map
         :localleader
+        :desc "View Embedded Vega (PNG)"    "v" #'my/markdown-vega-view-png
         :desc "View Embedded Mermaid (PNG)" "d" #'my/markdown-mermaid-view-png))
 
 (defvar my/markdown-local-tmp-files nil
   "Tracks all local temporary PNG files generated during offline markdown previews.")
 
 (defun my/markdown-filter-compile-embedded-blocks (string)
-  "Processor that transforms Mermaid code blocks into inline PNG references."
+  "Processor that transforms both Vega and Mermaid code blocks into inline PNG references."
   (let ((processed-str string)
         (start-pos 0))
     
     ;; ==========================================
-    ;; Process Mermaid Syntax Blocks
+    ;; LOOP 1: Process Vega & Vega-Lite Blocks
+    ;; ==========================================
+    (while (string-match "^\\([ \t]*\\)```\\(?:vega-lite\\|vega\\)\n\\(\\(?:.\\|\n\\)*?\\)```" processed-str start-pos)
+      (let* ((indent (match-string 1 processed-str))
+             (vega-code (match-string 2 processed-str))
+             (svg-file (make-temp-file "emacs-vega-local-" nil ".svg"))
+             (png-file (make-temp-file "emacs-vega-local-" nil ".png"))
+             (replacement-link ""))
+        
+        (push png-file my/markdown-local-tmp-files)
+        
+        ;; Compile Vega JSON to SVG.  vl-convert 1.9 takes -i/-o paths
+        ;; (no stdin pipe), so stage the spec in a temp file first.
+        (let ((json-file (make-temp-file "emacs-vega-local-" nil ".json")))
+          (with-temp-buffer
+            (insert vega-code)
+            (write-region (point-min) (point-max) json-file nil 'silent))
+          (shell-command (format "vl-convert vl2svg -i %s -o %s"
+                                 (shell-quote-argument json-file)
+                                 (shell-quote-argument svg-file)))
+          (delete-file json-file))
+        
+        ;; Render SVG to high-res PNG
+        (shell-command (format "vl-convert svg2png -i %s -o %s"
+                               (shell-quote-argument svg-file)
+                               (shell-quote-argument png-file)))
+        (delete-file svg-file)
+        
+        (setq replacement-link (format "\n%s![Vega Chart](file://%s)\n" indent png-file))
+        (setq processed-str (replace-match replacement-link t t processed-str))
+        (setq start-pos (+ (match-beginning 0) (length replacement-link)))))
+
+    ;; Reset cursor position for the second parsing engine sweep
+    (setq start-pos 0)
+
+    ;; ==========================================
+    ;; LOOP 2: Process Mermaid Syntax Blocks
     ;; ==========================================
     (while (string-match "^\\([ \t]*\\)```mermaid\n\\(\\(?:.\\|\n\\)*?\\)
 ```" processed-str start-pos)
@@ -172,7 +297,7 @@ EXT (\"png\" or \"svg\") with mmdc, and display it in *Mermaid View*."
 ;; --- Safe Offline Preview Interceptor Engine ---
 
 (defun my/markdown-preview-offline-embedded-advice (orig-fun &rest args)
-  "Intercept markdown-preview to process Mermaid blocks safely inside a clean workspace container."
+  "Intercept markdown-preview to process both Vega and Mermaid blocks safely inside a clean workspace container."
   (let* ((original-buffer (current-buffer))
          (original-file (buffer-file-name))
          (working-buf (generate-new-buffer " *markdown-embedded-export*")))
@@ -183,7 +308,7 @@ EXT (\"png\" or \"svg\") with mmdc, and display it in *Mermaid View*."
             (markdown-mode)
             (setq buffer-file-name original-file)
             
-            ;; Transform embedded blocks to inline PNG references
+            ;; Execute the dual-loop text transformer sequence
             (let ((modified-text (my/markdown-filter-compile-embedded-blocks (buffer-string))))
               (erase-buffer)
               (insert modified-text))
