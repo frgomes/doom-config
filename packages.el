@@ -1,13 +1,9 @@
 ;; -*- no-byte-compile: t; -*-
 ;;; $DOOMDIR/packages.el
 
-;; --- UI & Fonts ---
-;; Optimized for Plasma 6 Nerd Fonts
-(package! unicode-fonts)
-
 ;; --- Diagrams and Charts ---
-(package! vega-view
-  :recipe (:host github :repo "applied-science/emacs-vega-view"))
+;; (unicode-fonts comes from doom+'s ui/unicode module, which pins it;
+;; vega-view was dropped -- diagrams.el renders via the vl-convert binary.)
 
 ;; LEAN 4 mode
 (package! lean4-mode
@@ -20,6 +16,11 @@
 
 ;; JuJutsu support
 (package! majutsu :recipe (:host github :repo "0WD0/majutsu"))
+
+;; --- Keybinding Hydras ---
+;; modules/hydra/config.el defines defhydra forms; hydra previously
+;; arrived only as a transitive dep of treemacs -- declare it.
+(package! hydra)
 
 ;; --- Search & Refactor ---
 ;; This provides the 'rg' command and the wgrep-compatible search buffer

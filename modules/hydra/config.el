@@ -1,21 +1,17 @@
 ;;; hydra/config.el --- Obsidian hydra menu -*- lexical-binding: t; -*-
 
-;; Define missing org-capture-contacts function
-(defun org-capture-contacts ()
-  "Create a new contact entry."
-  (interactive)
-  (org-capture nil "c"))
-
 ;; Main Obsidian Hydra
-(defhydra obsidian-hydra (:hint nil :exit t)
+;; NOTE: org-capture-contacts is defined in modules/contacts/config.el,
+;; next to the keybinding that calls it.
+(defhydra my/obsidian-hydra (:hint nil :exit t)
   "
 Obsidian Menu
 
-CONTACTS               CALENDAR               GTD                  MIND MAPS
-  c c: create            a c: calendar view     g a: agenda          m g: from note
-  c i: import vCard      a s: sync CalDAV       g i: inbox           m p: render PNG
-  c e: export vCard                            g c: capture         m s: render SVG
-  c s: search                                                       m o: open directory
+CONTACTS               CALENDAR                                    MIND MAPS
+  c c: create            a c: calendar view                          m g: from note
+  c i: import vCard      a s: sync CalDAV                            m p: render PNG
+  c e: export vCard                                                  m s: render SVG
+  c s: search                                                        m o: open directory
 
 QUIT
   q: quit hydra
@@ -32,11 +28,6 @@ QUIT
   ("a c" calendar)
   ("a s" org-caldav-sync)
 
-  ;; GTD - prefix g
-  ("g a" org-agenda)
-  ("g i" (lambda () (interactive) (find-file "~/Documents/org/gtd/inbox.org")))
-  ("g c" org-capture)
-
   ;; Mind Maps - prefix m (in-note Mermaid mind maps; generators in
   ;; modules/config/obsidian.el)
   ("m g" my/obsidian-mindmap-from-note)
@@ -45,11 +36,11 @@ QUIT
   ("m o" (lambda () (interactive) (find-file "~/Documents/org/mindmaps/"))))
 
 ;; Global keybinding for the Obsidian hydra
-(global-set-key (kbd "C-c b") 'obsidian-hydra/body)
+(global-set-key (kbd "C-c b") 'my/obsidian-hydra/body)
 
 ;; LSP Servers Hydra -- ensure-or-install the language servers Eglot can
-;; use.  Every head calls `my/lsp-ensure-or-prompt' (config.el) with the
-;; server's canonical major mode: when the binary is on PATH, Eglot
+;; use.  Every head calls `my/lsp-ensure-or-prompt' (modules/config/lsp.el)
+;; with the server's canonical major mode: when the binary is on PATH, Eglot
 ;; starts; when it is missing, the matching emacs_lsp_* script (all of
 ;; them on PATH -- see `my/lsp-scripts-dir') runs in the background and
 ;; Eglot starts itself when the installer exits cleanly.  "a" runs every
@@ -67,7 +58,7 @@ LSP Servers -- ensure Eglot, install via emacs_lsp_* when missing
   a install ALL missing servers
   q quit
 
-  (`my/lsp-server-map' in config.el is the single source of truth)
+  (`my/lsp-server-map' in modules/config/lsp.el is the single source of truth)
 "
   ("q" nil :exit t)
   ("a" my/lsp--install-all-missing)
@@ -90,5 +81,5 @@ LSP Servers -- ensure Eglot, install via emacs_lsp_* when missing
   ("H" (lambda () (interactive) (my/lsp-ensure-or-prompt 'vhdl-mode)))
   ("P" (lambda () (interactive) (my/lsp-ensure-or-prompt 'python-mode))))
 
-;; Global keybinding for the LSP hydra (C-c b is taken by obsidian-hydra)
+;; Global keybinding for the LSP hydra (C-c b is taken by my/obsidian-hydra)
 (global-set-key (kbd "C-c L") 'my/lsp-hydra/body)

@@ -1,50 +1,55 @@
 ;; -*- lexical-binding: t; -*-
 ;;; contacts.el - Contact management configuration
 
-;; org-vcard configuration - vCard support
+;; org-vcard configuration - vCard support.
+;; Only `org-vcard-default-language' is real: import/export take a
+;; prefix arg and prompt for source/destination, and field mapping runs
+;; through styles (`org-vcard-default-style',
+;; `org-vcard-styles-languages-mappings') -- not a mapping table.
 (after! org-vcard
-  (setq org-vcard-default-language "en")
-  (setq org-vcard-export-file-extension ".vcf")
-  (setq org-vcard-import-include-all-attributes t)
+  (setq org-vcard-default-language "en"))
 
-  ;; Map vCard fields to org properties
-  (setq org-vcard-mapping-table
-        '(("FN" . "%[FULL_NAME]")
-          ("EMAIL" . "%[EMAIL]")
-          ("TEL" . "%[PHONE]")
-          ("ADR" . "%[ADDRESS]")
-          ("URL" . "%[WEBSITE]")
-          ("NOTE" . "%[NOTES]")))
-
-  ;; Set contacts directory
-  (setq org-vcard-contacts-dir "~/Documents/org/contacts/"))
-
-;; EBDB configuration - Enhanced contact database
+;; EBDB configuration - Enhanced contact database.
+;; `ebdb-sources' (not `ebdb-file'/'ebdb-sources-files') points the
+;; database at its storage; EBDB reads .org sources directly, so
+;; contacts.org is wired in as a source.  Set sources BEFORE
+;; `ebdb-initialize'.
 (after! ebdb
+  (setq ebdb-sources
+        (list (expand-file-name "~/Documents/org/contacts/ebdb")
+              (expand-file-name "~/Documents/org/contacts/contacts.org")))
   (ebdb-initialize)
-  (setq ebdb-file "~/Documents/org/contacts/ebdb")
-  (setq ebdb-sources-files '("~/Documents/org/contacts/contacts.org"))
-
   ;; Enable EBDB completion in org-mode
-  (setq ebdb-complete-mail t)
-  (setq ebdb-mail-allow-aliases nil)
+  (setq ebdb-complete-mail t))
 
-  ;; Format for displaying contacts
-  (setq ebdb-record-field-formatter
-        (lambda (record field)
-          (pcase field
-            ('name (ebdb-dwim-name record))
-            ('mail (mapconcat #'identity (ebdb-record-field record 'mail) ", "))
-            (_ (ebdb-record-field record field))))))
+;; Contact capture: org-capture-contacts routes to the "c" capture
+;; template.  (Definition moved here from modules/hydra/config.el --
+;; the keybinding has always lived in this module.)
+(defun org-capture-contacts ()
+  "Create a new contact entry."
+  (interactive)
+  (org-capture nil "c"))
 
-;; org-contacts - Simple org-mode based contacts
-(after! org-contacts
-  (setq org-contacts-files '("~/Documents/org/contacts/contacts.org"))
-  (setq org-contacts-email-link-description 'email)
-  (setq org-contacts-icon-property "ICON"))
+;; The "c" template itself.  doom's org module installs its default
+;; template list on `org-load-hook'; org-capture requires org, so a
+;; with-eval-after-load block always lands after the defaults.  Guarded
+;; against re-application on config reloads.
+(with-eval-after-load 'org-capture
+  (unless (seq-some (lambda (tpl) (equal (car-safe tpl) "c"))
+                    org-capture-templates)
+    (setq org-capture-templates
+          (append org-capture-templates
+                  '(("c" "Contact" entry
+                     (file+headline "~/Documents/org/contacts/contacts.org"
+                                    "Contacts")
+                     "* %?\n:PROPERTIES:\n:FULL_NAME: \n:EMAIL: \n:TEL: \n:END:\n%U"))))))
 
-;; Keybindings for contacts (C-c c prefix)
-(global-set-key (kbd "C-c c c") #'org-capture-contacts)  ; Create contact
-(global-set-key (kbd "C-c c i") #'org-vcard-import)      ; Import vCard
-(global-set-key (kbd "C-c c e") #'org-vcard-export)      ; Export vCard
-(global-set-key (kbd "C-c c s") #'ebdb)                  ; Search contacts
+;; Keybindings for contacts -- scoped to org buffers: the fork's global
+;; C-c c "code" prefix shadowed these as global bindings (outside org,
+;; C-c c c is compile).  The C-c b hydra stays the global entry point.
+(after! org
+  (map! :map org-mode-map
+        :desc "Create contact"  "C-c c c" #'org-capture-contacts
+        :desc "Import vCard"    "C-c c i" #'org-vcard-import
+        :desc "Export vCard"    "C-c c e" #'org-vcard-export
+        :desc "Search contacts" "C-c c s" #'ebdb))

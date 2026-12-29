@@ -12,12 +12,12 @@ log/
 # Secret configuration file
 secret.el
 
-# Org mode files with sensitive data
-org/contacts/ebdb
-org/calendars/*.org
-org/gtd/*.org
-org/roam/
-org/mindmaps/
+# Emacs-generated state (custom.el from M-x customize-save; sessions)
+custom.el
+auto-save-list/
+
+# BMad output folder
+_bmad-output/
 
 # Temporary files
 *.tmp

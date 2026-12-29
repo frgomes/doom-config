@@ -64,9 +64,10 @@ Refreshes obsidian.el's vault cache afterwards."
           (insert-file-contents file)
           (let* ((content (buffer-string))
                  (tag-hit (and tagged-p
-                               (seq-find (lambda (t)
-                                           (string-equal-ignore-case
-                                            (string-remove-prefix "#" t) tag))
+                               ;; obsidian-find-tags-in-string already
+                               ;; strips the leading "#".
+                               (seq-find (lambda (found-tag)
+                                           (string-equal-ignore-case found-tag tag))
                                          (obsidian-find-tags-in-string content))))
                  (line-hit (unless (or tagged-p tag-hit)
                              (let ((case-fold-search
@@ -273,8 +274,13 @@ the map.  In vault notes the binding is C-c l m."
 
 (use-package! obsidian
   :config
-  (setopt obsidian-directory (file-truename "~/Documents/Obsidian")
-          obsidian-inbox-directory "Inbox")
+  ;; Guard the vault dir: the package setter signals user-error on a
+  ;; missing directory, which would abort the rest of :config on a
+  ;; fresh install (bootstrap.sh never creates the vault).
+  (let ((vault (file-truename "~/Documents/Obsidian")))
+    (unless (file-directory-p vault) (make-directory vault t))
+    (setopt obsidian-directory vault
+            obsidian-inbox-directory "Inbox"))
   ;; Keep generated index notes out of the vault cache, searches and jumps
   (setq obsidian-excluded-directories
         (list (expand-file-name my/obsidian-index-directory obsidian-directory)))
@@ -297,22 +303,18 @@ the map.  In vault notes the binding is C-c l m."
         :desc "Toggle backlinks" "B" #'obsidian-toggle-backlinks-panel
         :desc "Search vault"     "s" #'obsidian-search
         :desc "Find by tag"      "f" #'obsidian-find-tag
-        :desc "Obsidian hydra"   "h" #'obsidian-hydra/body
+        :desc "Obsidian hydra"   "h" #'my/obsidian-hydra/body
         :desc "Build index note" "x" #'my/obsidian-index-from-query
         :desc "Mindmap from note" "m" #'my/obsidian-mindmap-from-note
         :desc "Xeft full-text"   "g" #'xeft))
 
-;; Bootstrap: load obsidian.el the first time a markdown buffer opens, so
-;; vault wiki-links, backlinks and the localleader menu (C-c l in this
-;; non-evil fork; see doom's +emacs-bindings.el) work out of the box.
-;; `global-obsidian-mode' is idempotent and only activates in vault files.
-(add-hook 'markdown-mode-hook #'global-obsidian-mode)
-
 (use-package! xeft
   :commands xeft
   :config
-  ;; `obsidian-directory' and the filter/title functions below are defined
-  ;; in obsidian.el, which is otherwise loaded lazily
+  ;; `obsidian-directory' and the filter/title functions below are
+  ;; defined in obsidian.el.  It loads eagerly at startup (the
+  ;; global-obsidian-mode call above); this require is cheap insurance
+  ;; in case that ever changes.
   (require 'obsidian)
   ;; xeft declares `xeft-compile-args' as `(list string)' -- a cons widget
   ;; matching exactly one string -- but `xeft--compile-module' passes it to

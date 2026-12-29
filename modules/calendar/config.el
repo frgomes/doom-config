@@ -2,12 +2,17 @@
 ;;; calendar.el - Calendar configuration
 
 ;; org-caldav configuration
+;; Provider-specific `org-caldav-url' and `org-caldav-calendar-id' come
+;; from secret.el (loaded before this module; git-ignored, so each
+;; machine keeps its own provider).  Everything below is
+;; provider-independent.
 (after! org-caldav
-  (setq org-caldav-url "https://your-provider.com/caldav/")
-  (setq org-caldav-calendar-id "personal")
   (setq org-caldav-inbox "~/Documents/org/calendars/inbox.org")
   (setq org-caldav-files '("~/Documents/org/calendars/personal.org"))
-  (setq org-caldav-sync-changes-to-org t)
+  ;; org-caldav eq-compares this against title-only / timestamp-only /
+  ;; title-and-timestamp / all -- `t' matched none and silently dropped
+  ;; cal->org changes.
+  (setq org-caldav-sync-changes-to-org 'all)
   (setq org-caldav-save-buffers nil))  ; Don't prompt to save
 
 ;; Calendar display settings
@@ -27,8 +32,8 @@
         (holiday-float 9 1 1 "Labor Day")
         (holiday-float 10 2 2 "Columbus Day")
         (holiday-float 1 1 3 "Martin Luther King Jr. Day")
-        (holiday-float 2 3 1 "Presidents' Day")
-        (holiday-float 5 1 1 "Memorial Day")))
+        (holiday-float 2 1 3 "Presidents' Day")
+        (holiday-float 5 1 -1 "Memorial Day")))
 
 ;; Keybindings for calendar (C-c a prefix for agenda/calendar)
 (global-set-key (kbd "C-c a c") #'calendar)              ; Calendar view

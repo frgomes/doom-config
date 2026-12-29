@@ -85,9 +85,13 @@ survive an unquoted ~ (bash expands it), but shell-quoting freezes
 it, and the package's own call-process path has no shell to expand
 it at all."
   (require 'mermaid-mode nil t)
-  (let ((loc (if (and (boundp 'mermaid-mmdc-location) mermaid-mmdc-location)
-                 mermaid-mmdc-location
-               "mmdc")))
+  ;; Prefer a fresh PATH lookup: `mermaid-mmdc-location' is resolved once
+  ;; when mermaid-mode loads (the after! block below), so a mid-session
+  ;; mmdc install would otherwise need a restart to be picked up.
+  (let ((loc (or (executable-find "mmdc")
+                 (if (and (boundp 'mermaid-mmdc-location) mermaid-mmdc-location)
+                     mermaid-mmdc-location
+                   "mmdc"))))
     (string-trim
      (format "%s %s"
              ;; Conditional on a leading ~: a bare expand-file-name
@@ -235,7 +239,7 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
   (interactive)
   ;; 0. Binary check: proactively starts install_vega when missing.
   (unless (my/vega--ensure)
-    (user-error "vl-convert missing -- install_vega kicked off in *vega-install*; retry once it finishes"))
+    (user-error "vl-convert missing -- see *vega-install* (or the message above); retry once it finishes"))
   (let ((vega-str nil)
         (vega-file (make-temp-file "emacs-vega-" nil ".json"))
         (png-file  (make-temp-file "emacs-vega-" nil ".png"))
@@ -245,6 +249,12 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
     (cond
      ;; Scenario A: Inside a Markdown buffer (Using outsourced clean function)
      ((derived-mode-p 'markdown-mode)
+      ;; `markdown-code-block-at-point-p' relies on fontification, but
+      ;; jit-lock defers it until redisplay -- freshly inserted blocks
+      ;; and batch sessions are not fontified yet (mirrors the mermaid
+      ;; path).  Fontify once and re-check.
+      (unless (markdown-code-block-at-point-p)
+        (font-lock-ensure))
       (if (markdown-code-block-at-point-p)
           (setq vega-str (my/extract-inner-vega-block))
         (user-error "Cursor is not pointing inside a code block")))
@@ -314,14 +324,36 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
         :desc "View Embedded Mermaid (SVG)" "d" #'my/markdown-mermaid-view-svg
         :desc "View Embedded Mermaid (PNG)" "D" #'my/markdown-mermaid-view-png))
 
-(defvar my/markdown-local-tmp-files nil
-  "Tracks the temporary image files written during offline previews.")
+(defvar my/markdown-cache-dir
+    (expand-file-name "markdown-diagrams" doom-cache-dir)
+  "Cache directory for the SVGs written during offline previews.
+Lives under Doom's cache home (`doom-cache-dir'): preview images
+survive Emacs restarts, and /tmp's tmpfs wipes no longer orphan
+them.  A startup sweep deletes files older than
+`my/markdown-cache-days' so growth stays bounded.")
+
+(defvar my/markdown-cache-days 7
+  "Delete cached preview SVGs older than this many days, at startup.")
+
+(defun my/markdown--sweep-cache ()
+  "Delete files in `my/markdown-cache-dir' older than `my/markdown-cache-days'."
+  (when (file-directory-p my/markdown-cache-dir)
+    (dolist (f (directory-files my/markdown-cache-dir t "\\.svg\\'"))
+      (when (< (float-time (nth 5 (file-attributes f)))
+               (- (float-time) (* 86400 my/markdown-cache-days)))
+        (ignore-errors (delete-file f))))))
+
+;; The preview filter's make-temp-file calls write into the cache dir;
+;; make sure it exists.
+(unless (file-directory-p my/markdown-cache-dir)
+  (make-directory my/markdown-cache-dir t))
+(add-hook 'after-init-hook #'my/markdown--sweep-cache)
 
 (defun my/markdown-filter-compile-embedded-blocks (string)
   "Processor that transforms both Vega and Mermaid code blocks into inline SVG references."
   (let ((processed-str string)
         (start-pos 0))
-    
+
     ;; ==========================================
     ;; LOOP 1: Process Vega & Vega-Lite Blocks
     ;; ==========================================
@@ -333,11 +365,11 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
         (while (string-match "^\\([ \t]*\\)```\\(?:vega-lite\\|vega\\)\n\\(\\(?:.\\|\n\\)*?\\)```" processed-str start-pos)
           (let* ((indent (match-string 1 processed-str))
                  (vega-code (match-string 2 processed-str))
-                 (svg-file (make-temp-file "emacs-vega-local-" nil ".svg"))
+                 (svg-file (make-temp-file (expand-file-name "emacs-vega-local-"
+                                                            my/markdown-cache-dir)
+                                           nil ".svg"))
                  (replacement-link ""))
-        
-            (push svg-file my/markdown-local-tmp-files)
-        
+
             ;; Compile the spec to SVG: vl2svg for Vega-Lite, vg2svg
             ;; for plain Vega (see `my/vega--lite-spec-p').  vl-convert
             ;; 1.9 takes -i/-o paths (no stdin pipe), so stage the spec
@@ -351,13 +383,13 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
                                      (shell-quote-argument json-file)
                                      (shell-quote-argument svg-file)))
               (delete-file json-file))
-        
+
             (setq replacement-link (format "\n%s![Vega Chart](file://%s)\n" indent svg-file))
             (setq processed-str (replace-match replacement-link t t processed-str))
             (setq start-pos (+ (match-beginning 0) (length replacement-link))))))
       (unless vega-ready
         (when (string-match "^[ \t]*```\\(?:vega-lite\\|vega\\)\n" string)
-          (message "Vega blocks left as source -- vl-convert still installing (*vega-install*)."))))
+          (message "Vega blocks left as source -- vl-convert not ready (see *vega-install*); the NEXT preview renders them."))))
 
     ;; Reset cursor position for the second parsing engine sweep
     (setq start-pos 0)
@@ -365,29 +397,29 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
     ;; ==========================================
     ;; LOOP 2: Process Mermaid Syntax Blocks
     ;; ==========================================
-    (while (string-match "^\\([ \t]*\\)```mermaid\n\\(\\(?:.\\|\n\\)*?\\)
-```" processed-str start-pos)
+    (while (string-match "^\\([ \t]*\\)```mermaid\n\\(\\(?:.\\|\n\\)*?\\)```"
+                         processed-str start-pos)
       (let* ((indent (match-string 1 processed-str))
              (mermaid-code (match-string 2 processed-str))
              (tmp-mmd-file (make-temp-file "emacs-mermaid-local-" nil ".mmd"))
-             (svg-file (make-temp-file "emacs-mermaid-local-" nil ".svg"))
+             (svg-file (make-temp-file (expand-file-name "emacs-mermaid-local-"
+                                                        my/markdown-cache-dir)
+                                       nil ".svg"))
              (replacement-link ""))
-        
-        (push svg-file my/markdown-local-tmp-files)
-        
+
         ;; Save raw text block context to a temporary definition layout file
         (with-temp-buffer
           (insert mermaid-code)
           (write-region (point-min) (point-max) tmp-mmd-file nil 'silent))
-        
+
         ;; Execute the local mermaid-cli binary pipeline tool natively
         ;; Note: We set background transparent (-b transparent) to cleanly blend with browser theme modes
-        (shell-command (format "%s -i %s -o %s -b transparent" 
+        (shell-command (format "%s -i %s -o %s -b transparent"
                                (my/mmdc-base-command)
-                               (shell-quote-argument tmp-mmd-file) 
+                               (shell-quote-argument tmp-mmd-file)
                                (shell-quote-argument svg-file)))
         (delete-file tmp-mmd-file)
-        
+
         (setq replacement-link (format "\n%s![Mermaid Chart](file://%s)\n" indent svg-file))
         (setq processed-str (replace-match replacement-link t t processed-str))
         (setq start-pos (+ (match-beginning 0) (length replacement-link)))))
@@ -407,14 +439,14 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
             (insert-buffer-substring-no-properties original-buffer)
             (markdown-mode)
             (setq buffer-file-name original-file)
-            
+
             ;; Execute the dual-loop text transformer sequence
             (let ((modified-text (my/markdown-filter-compile-embedded-blocks (buffer-string))))
               (erase-buffer)
               (insert modified-text))
-            
+
             (apply orig-fun args)))
-      
+
       (when (buffer-live-p working-buf)
         (kill-buffer working-buf)))))
 
@@ -540,7 +572,7 @@ with vl-convert -- the preferred format -- and displays it in
 *Vega View*."
   (interactive)
   (unless (my/vega--ensure)
-    (user-error "vl-convert missing -- install_vega kicked off in *vega-install*; retry once it finishes"))
+    (user-error "vl-convert missing -- see *vega-install* (or the message above); retry once it finishes"))
   (let* ((spec (my/org-gantt--spec))
          (json-file (make-temp-file "org-gantt-" nil ".json"))
          (svg-file (make-temp-file "org-gantt-" nil ".svg")))

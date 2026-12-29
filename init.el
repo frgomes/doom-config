@@ -17,7 +17,6 @@
        doom              ; Standard Doom look
        (emoji +unicode)  ; Required for modern text processing
        hl-todo           ; Highlight TODO/FIXME in your code
-       hydra             ; Great for complex keybinding chains
        minimap           ; Useful for navigating large data scripts
        modeline          ; Lean bottom bar
        ophints           ; Operator hints
@@ -52,7 +51,7 @@
        :tools
        editorconfig      ; Standardize spacing across projects
        (eval +overlay)   ; Run code snippets and see results in-line
-       lookup            ; SPC s ... (The engine for your search tools)
+       lookup            ; C-c s ... (The engine for your search tools)
        (lsp +eglot)      ; Lean LSP (Built-in to Emacs 29+, very stable)
        magit             ; The best Git interface ever made
        pass              ; Password management
@@ -66,8 +65,7 @@
        emacs-lisp        ; For editing this config
        json              ; Essential for web and data APIs
        (java +lsp +tree-sitter)
-       (javascript +lsp +tree-sitter)
-       (typescript +lsp +tree-sitter)
+       (javascript +lsp +tree-sitter) ; also covers TypeScript (merged into this module in doom+)
        markdown          ; READMEs and documentation
        org               ; Notes, agenda and GTD
        python            ; Your financial scripting environment
@@ -87,8 +85,8 @@
 (global-set-key (kbd "C-+") 'text-scale-increase)
 (global-set-key (kbd "C--") 'text-scale-decrease)
 
-;; Native Multiple Cursors Binds (Doom Way)
-;; The module already provides SPC e m, but these match your style:
+;; Cua Rectangle-Mark Binds
+;; (The multiple-cursors module lives at C-c w m in this fork's C-c-leader world.)
 (cua-selection-mode t)
 (global-set-key (kbd "C-M-<return>") 'cua-rectangle-mark-mode)
 

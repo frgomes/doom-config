@@ -12,6 +12,12 @@ DOOM_CONFIG="${DOOM_CONFIG:=https://github.com/frgomes/doom-config}"
 # install DoomEmacs, if not installed yet
 [[ -d "${XDG_CONFIG_HOME}" ]] || mkdir -p "${XDG_CONFIG_HOME}"
 [[ -d "${XDG_CONFIG_HOME}/emacs" ]] || git clone --depth 1 https://github.com/doomemacs/core "${XDG_CONFIG_HOME}/emacs"
+# The standard module tree lives in the sources/doom+ submodule; a bare
+# clone leaves it empty and every init.el module silently inert.  Only
+# `doom install'/'doom upgrade' initialize it -- do it explicitly so the
+# tree exists even when emacs is absent below.
+[[ -d "${XDG_CONFIG_HOME}/emacs/sources/doom+" ]] ||
+  git -C "${XDG_CONFIG_HOME}/emacs" submodule update --init --recursive
 
 # clone the doom-config repository
 [[ -d "${WORKSPACE}" ]] || mkdir -p "${WORKSPACE}"
@@ -28,10 +34,10 @@ DOOM_CONFIG="${DOOM_CONFIG:=https://github.com/frgomes/doom-config}"
 # XDG_CONFIG_HOME points (doom reads ~/.config/doom literally otherwise).
 # doom's bin is an emacs wrapper: the refresh needs emacs on PATH, and the
 # package suggests but does not enforce — without emacs the setup above
-# stands, and the refresh skips with a note.
+# stands, and the refresh skips with a note.  `doom upgrade --force`
+# ends in `doom sync -u`, so no separate sync is needed.
 if command -v emacs >/dev/null 2>&1; then
   DOOMDIR="${XDG_CONFIG_HOME}/doom" "${HOME}/.local/bin/doom" upgrade --force
-  DOOMDIR="${XDG_CONFIG_HOME}/doom" "${HOME}/.local/bin/doom" sync
 else
   echo "emacs absent — doom refresh skipped (the package suggests, does not enforce)" >&2
 fi

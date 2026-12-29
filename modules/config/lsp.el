@@ -141,13 +141,16 @@
         '("remark-language-server" "--stdio")))
 
 (defun my/lsp--run-installer (script-name bin target-buffer)
-  "Run SCRIPT-NAME once, then start Eglot in TARGET-BUFFER if BIN is found."
+  "Run SCRIPT-NAME once, then start Eglot in TARGET-BUFFER if BIN is found.
+Returns non-nil only when an installer process was actually started."
   (let ((script (expand-file-name script-name my/lsp-scripts-dir)))
     (cond
      ((gethash script-name my/lsp-active-installs)
-      (message "Installer %s is already running." script-name))
+      (message "Installer %s is already running." script-name)
+      nil)
      ((not (file-executable-p script))
-      (message "Installer script not executable: %s" script))
+      (message "Installer script not executable: %s" script)
+      nil)
      (t
       (puthash script-name t my/lsp-active-installs)
       (let* ((buf (get-buffer-create "*lsp-install*"))
@@ -156,13 +159,23 @@
          proc
          (lambda (p event)
            (remhash script-name my/lsp-active-installs)
-           (if (and (string-prefix-p "finished" event)
-                    (zerop (process-exit-status p)))
-               (when (and (buffer-live-p target-buffer)
+           (cond
+            ((string-prefix-p "finished" event)
+             (if (zerop (process-exit-status p))
+                 (if (and (buffer-live-p target-buffer)
                           (executable-find bin))
-                 (with-current-buffer target-buffer
-                   (eglot-ensure)))
-             (message "LSP installer %s ended with: %s" script-name (string-trim event))))))))))
+                     (with-current-buffer target-buffer
+                       (eglot-ensure))
+                   ;; Success-with-no-bin: say so instead of silently
+                   ;; leaving the user guessing.
+                   (message "LSP installer %s finished but '%s' is still not on PATH."
+                            script-name bin))
+               (message "LSP installer %s exited with status %d."
+                        script-name (process-exit-status p))))
+            (t
+             (message "LSP installer %s ended with: %s"
+                      script-name (string-trim event)))))))
+      t))))
 
 (defun my/lsp-ensure-or-prompt (&optional mode)
   "Start Eglot if its server exists; otherwise prompt to run its installer script.
@@ -179,6 +192,10 @@ servers can be installed from any buffer."
      ((and script-name
            (yes-or-no-p (format "LSP '%s' missing. Run %s? " bin script-name)))
       (my/lsp--run-installer script-name bin origin-buf))
+     ;; An installer IS configured and the user declined: say that,
+     ;; rather than falling through to the not-configured catch-all.
+     (script-name
+      (message "LSP '%s': skipped installer %s (declined)." bin script-name))
      (t
       (message "No installer configured or '%s' not found on exec-path."
                (or bin major-mode))))))
@@ -202,9 +219,15 @@ have finished."
     ;; message undercounts what was started (the old head ends up
     ;; pointing at the list's tail after nreverse).
     (setq pairs (delete-dups pairs))
-    (dolist (pair pairs)
-      (my/lsp--run-installer (car pair) (cdr pair) nil))
-    (message "LSP: %d installer(s) started%s"
-             (length pairs)
-             (if pairs (format ": %s" (mapconcat #'car pairs ", "))
-               " (nothing missing)"))))
+    (let (started)
+      (dolist (pair pairs)
+        (when (my/lsp--run-installer (car pair) (cdr pair) nil)
+          (push (car pair) started)))
+      (message "LSP: %d installer(s) started%s"
+               (length started)
+               (cond
+                (started (format ": %s" (mapconcat #'car (nreverse started) ", ")))
+                (pairs
+                 (format " (all %d missing installer(s) already running or not executable)"
+                         (length pairs)))
+                (t " (nothing missing)"))))))
