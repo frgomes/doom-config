@@ -47,7 +47,7 @@ QUIT
 ;; missing installer at once, no prompts.
 (defhydra my/lsp-hydra (:hint nil :exit t)
   "
-LSP Servers -- ensure Eglot, install via emacs_lsp_* when missing
+LSP Servers -- ensure Eglot, run installers when missing
 
   b bash          f fortran       m markdown      t typescript
   c css           g graphql       p php           v vim
