@@ -105,7 +105,13 @@ it at all."
 EXT (\"png\" or \"svg\") with mmdc, and display it in *Mermaid View*."
   (interactive)
   (let ((mermaid-str nil)
-        (img-file (make-temp-file "emacs-mermaid-" nil (concat "." ext)))
+        ;; Displayed images are re-read on every redisplay, so this one
+        ;; goes to the persistent cache dir (swept by
+        ;; `my/markdown--sweep-cache') instead of /tmp, and is kept.
+        ;; The .mmd input is scratch: /tmp, deleted once mmdc reads it.
+        (img-file (make-temp-file (expand-file-name "emacs-mermaid-"
+                                                    my/markdown-cache-dir)
+                                  nil (concat "." ext)))
         (mmd-file (make-temp-file "emacs-mermaid-" nil ".mmd")))
 
     ;; 1. Context Detection
@@ -151,7 +157,7 @@ EXT (\"png\" or \"svg\") with mmdc, and display it in *Mermaid View*."
             (insert-image img))
           (read-only-mode 1))
         (display-buffer buf))
-      (delete-file img-file))))
+      )))
 
 (defun my/markdown-mermaid-view-png ()
   "Extract the Mermaid/Mermaid-Lite code block at point, compile to PNG, and display it."
@@ -242,8 +248,15 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
     (user-error "vl-convert missing -- see *vega-install* (or the message above); retry once it finishes"))
   (let ((vega-str nil)
         (vega-file (make-temp-file "emacs-vega-" nil ".json"))
-        (png-file  (make-temp-file "emacs-vega-" nil ".png"))
-        (svg-file  (make-temp-file "emacs-vega-" nil ".svg")))
+        ;; The displayed chart is re-read on every redisplay: cache dir
+        ;; (not /tmp), kept and swept by `my/markdown--sweep-cache'.
+        ;; The .json spec is scratch and is deleted below.
+        (png-file  (make-temp-file (expand-file-name "emacs-vega-"
+                                                     my/markdown-cache-dir)
+                                   nil ".png"))
+        (svg-file  (make-temp-file (expand-file-name "emacs-vega-"
+                                                     my/markdown-cache-dir)
+                                   nil ".svg")))
 
     ;; 1. Context Detection
     (cond
@@ -277,6 +290,7 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
                              (my/vega--vl2svg vega-str)
                              (shell-quote-argument vega-file)
                              (shell-quote-argument svg-file)))
+      (delete-file vega-file)
 
       (let ((out-file (if (equal ext "png") png-file svg-file)))
         (if (equal ext "png")
@@ -296,7 +310,7 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
               (insert-image img))
             (read-only-mode 1))
           (display-buffer buf))
-        (delete-file out-file)))))
+        ))))
 
 (defun my/markdown-vega-view-png ()
   "Extract the Vega/Vega-Lite code block at point, compile to PNG, and display it."
@@ -326,25 +340,27 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
 
 (defvar my/markdown-cache-dir
     (expand-file-name "markdown-diagrams" doom-cache-dir)
-  "Cache directory for the SVGs written during offline previews.
-Lives under Doom's cache home (`doom-cache-dir'): preview images
-survive Emacs restarts, and /tmp's tmpfs wipes no longer orphan
-them.  A startup sweep deletes files older than
-`my/markdown-cache-days' so growth stays bounded.")
+  "Cache directory for the diagram images written during offline previews.
+The interactive viewers (Mermaid/Vega/Gantt) display their output
+from here too: a displayed image is re-read on every redisplay, so
+it must outlive the command that created it.  Lives under Doom's
+cache home (`doom-cache-dir'): images survive Emacs restarts, and
+/tmp's tmpfs wipes no longer orphan them.  A startup sweep deletes
+files older than `my/markdown-cache-days' so growth stays bounded.")
 
 (defvar my/markdown-cache-days 7
-  "Delete cached preview SVGs older than this many days, at startup.")
+  "Delete cached diagram images older than this many days, at startup.")
 
 (defun my/markdown--sweep-cache ()
   "Delete files in `my/markdown-cache-dir' older than `my/markdown-cache-days'."
   (when (file-directory-p my/markdown-cache-dir)
-    (dolist (f (directory-files my/markdown-cache-dir t "\\.svg\\'"))
+    (dolist (f (directory-files my/markdown-cache-dir t "\\.\\(?:svg\\|png\\)\\'"))
       (when (< (float-time (nth 5 (file-attributes f)))
                (- (float-time) (* 86400 my/markdown-cache-days)))
         (ignore-errors (delete-file f))))))
 
-;; The preview filter's make-temp-file calls write into the cache dir;
-;; make sure it exists.
+;; The preview filter's and the interactive viewers' make-temp-file
+;; calls write into the cache dir; make sure it exists.
 (unless (file-directory-p my/markdown-cache-dir)
   (make-directory my/markdown-cache-dir t))
 (add-hook 'after-init-hook #'my/markdown--sweep-cache)
@@ -575,7 +591,12 @@ with vl-convert -- the preferred format -- and displays it in
     (user-error "vl-convert missing -- see *vega-install* (or the message above); retry once it finishes"))
   (let* ((spec (my/org-gantt--spec))
          (json-file (make-temp-file "org-gantt-" nil ".json"))
-         (svg-file (make-temp-file "org-gantt-" nil ".svg")))
+         ;; Displayed images are re-read on every redisplay: cache dir
+         ;; (not /tmp), kept and swept by `my/markdown--sweep-cache'.
+         ;; The .json spec is scratch and is deleted below.
+         (svg-file (make-temp-file (expand-file-name "org-gantt-"
+                                                     my/markdown-cache-dir)
+                                   nil ".svg")))
     (with-temp-buffer
       (insert spec)
       (write-region (point-min) (point-max) json-file nil 'silent))
@@ -590,8 +611,7 @@ with vl-convert -- the preferred format -- and displays it in
         (let ((img (create-image svg-file 'svg nil)))
           (insert-image img))
         (read-only-mode 1))
-      (display-buffer buf))
-    (delete-file svg-file)))
+      (display-buffer buf))))
 
 (after! org
   (map! :map org-mode-map
@@ -654,3 +674,17 @@ untouched."
   ;; reloads, mirroring the markdown-preview advice above.
   (advice-remove 'mermaid-compile-file #'my/mermaid--expand-input)
   (advice-add 'mermaid-compile-file :around #'my/mermaid--expand-input))
+
+;; Render .svg with Emacs's native SVG support instead of ImageMagick.
+;; The distro's /etc/IM-7/policy.xml makes the SVG coder write-only
+;; ("...generate these formats without accepting potentially untrusted
+;; input"), so an ImageMagick *read* of any .svg fails with "attempt to
+;; perform an operation not authorized by the security policy 'SVG'".
+;; `image-mode' forces :type imagemagick on every file whose extension
+;; is absent from `imagemagick-types-inhibit' (see
+;; `image--imagemagick-wanted-p'), so the mermaid .svg output -- which
+;; auto-revert re-renders after every mmdc run -- kept replaying that
+;; error.  Inhibiting SVG sends image-mode to the native librsvg-backed
+;; renderer instead, keeping the ImageMagick policy out of the loop.
+;; (Alternative: grant the SVG coder read access in policy.xml.)
+(add-to-list 'imagemagick-types-inhibit 'SVG)
