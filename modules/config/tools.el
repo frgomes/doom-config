@@ -1,5 +1,6 @@
 ;;; modules/config/tools.el -*- lexical-binding: t; -*-
-;; Tool settings: ripgrep, Scala/Metals, Org agenda and Projectile.
+;; Tool settings: ripgrep, Scala/Metals, Org agenda, Projectile, and
+;; the external-service path-expansion guard.
 
 ;; --- Ripgrep (rg) Configuration ---
 ;; Optimized for mass find/replace and code navigation
@@ -52,3 +53,44 @@
   (setq projectile-project-search-path '("~/workspace"))
   ;; Hybrid indexing is faster on Linux/openSUSE
   (setq projectile-indexing-method 'hybrid))
+
+;; --- External Services: Expand Paths at the Boundary ---
+;; Services outside Emacs receive paths through two gates, and each
+;; treats `~' differently:
+;;
+;;   - The SHELL family (`shell-command', `shell-command-to-string',
+;;     `async-shell-command'): bash expands an UNQUOTED ~, but
+;;     `shell-quote-argument' escapes it ("\~"), freezing it -- so
+;;     callers must `expand-file-name' first (or use `make-temp-file',
+;;     which is already absolute) before quoting.
+;;
+;;   - The NO-SHELL family (`call-process', `call-process-region',
+;;     `process-file', `process-file-region', `start-process',
+;;     `start-file-process'): no shell at all -- arguments reach the
+;;     child verbatim, so a ~ is never expanded.  The mermaid-mode bug
+;;     (an input "~/x.mmd" typed into the "f" prompt reaching mmdc
+;;     unexpanded -> "Input file ... doesn't exist") was this family;
+;;     `my/mermaid--expand-input' (diagrams.el) fixes that call site at
+;;     the package's choke point, and the advice below is the
+;;     config-wide guarantee for every current and future caller.
+;;
+;; Relative arguments need no help in either family: the shell and the
+;; child process alike resolve them against `default-directory'.
+
+(defun my/expand-tilde-args (args)
+  "Expand `~'-prefixed string entries in the argument list ARGS.
+Attached as `:filter-args' advice to the shell-less process
+primitives, which hand their arguments to the child process
+verbatim.  `expand-file-name' also handles `~user'; strings not
+starting with ~ (flags, bare program names, absolute paths) pass
+through untouched."
+  (mapcar (lambda (arg)
+            (if (and (stringp arg) (string-prefix-p "~" arg))
+                (expand-file-name arg)
+              arg))
+          args))
+
+(dolist (fn '(call-process call-process-region process-file
+              process-file-region start-process start-file-process))
+  (advice-remove fn #'my/expand-tilde-args)
+  (advice-add fn :filter-args #'my/expand-tilde-args))

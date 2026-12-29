@@ -602,6 +602,16 @@ with vl-convert -- the preferred format -- and displays it in
 
 
 
+(defun my/mermaid--expand-input (orig-fun file-name &rest args)
+  "Expand FILE-NAME before passing it to ORIG-FUN (`mermaid-compile-file').
+The package feeds its FILE-NAME straight to `call-process' -- no
+shell -- so a `~' typed into the interactive \"f\" prompt (which
+keeps it verbatim) or a relative path reaches mmdc unexpanded, and
+mmdc reports \"Input file ... doesn't exist\".  `expand-file-name'
+is a no-op on absolute paths; NIL (unfiled buffer) passes through
+untouched."
+  (apply orig-fun (if (stringp file-name) (expand-file-name file-name) file-name) args))
+
 (after! mermaid-mode
   ;; NOTE the leading dot: `mermaid-compile-file' (C-c C-c/f/b/r in
   ;; mermaid-mode buffers) derives mmdc's -o argument by CONCATENATING
@@ -637,4 +647,10 @@ with vl-convert -- the preferred format -- and displays it in
      (t
       (setq mermaid-mmdc-location "docker"
             mermaid-flags (format "run --rm -u %d:%d -v /tmp:/tmp ghcr.io/mermaid-js/mermaid-cli/mermaid-cli"
-                                  (user-uid) (user-gid)))))))
+                                  (user-uid) (user-gid))))))
+
+  ;; Expand the input path at the package's single compile choke point
+  ;; (see `my/mermaid--expand-input').  Re-attached cleanly on config
+  ;; reloads, mirroring the markdown-preview advice above.
+  (advice-remove 'mermaid-compile-file #'my/mermaid--expand-input)
+  (advice-add 'mermaid-compile-file :around #'my/mermaid--expand-input))
