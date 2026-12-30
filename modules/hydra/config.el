@@ -11,7 +11,9 @@ CONTACTS               CALENDAR                                    MIND MAPS
   c c: create            a c: calendar view                          m g: from note
   c i: import vCard      a s: sync CalDAV                            m p: render PNG
   c e: export vCard                                                  m s: render SVG
-  c s: search                                                        m o: open directory
+  c s: search                                                        m f: save diagram
+                                                                     m b: open in browser
+                                                                     m o: open directory
 
 QUIT
   q: quit hydra
@@ -31,8 +33,10 @@ QUIT
   ;; Mind Maps - prefix m (in-note Mermaid mind maps; generators in
   ;; modules/config/obsidian.el)
   ("m g" my/obsidian-mindmap-from-note)
-  ("m p" my/markdown-mermaid-view-png)
-  ("m s" my/markdown-mermaid-view-svg)
+  ("m p" (lambda () (interactive) (my/markdown-mermaid-render "png")))
+  ("m s" my/markdown-diagram-view)
+  ("m f" my/markdown-diagram-save-as)
+  ("m b" my/markdown-diagram-open-in-browser)
   ("m o" (lambda () (interactive) (find-file "~/Documents/org/mindmaps/"))))
 
 ;; Global keybinding for the Obsidian hydra

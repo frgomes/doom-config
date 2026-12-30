@@ -110,7 +110,7 @@ Refreshes obsidian.el's vault cache afterwards."
 ;; Mind maps live inside the notes themselves as Mermaid `mindmap'
 ;; blocks -- plain-text artifacts the Obsidian app renders natively and
 ;; Emacs renders through the same mmdc pipeline as any other Mermaid
-;; block (C-c l d).
+;; block (C-c l v).
 ;;
 ;; Mermaid's mindmap grammar treats ASCII ()[]{} as shape delimiters
 ;; (`Foo (bar)' would render as a node labelled only "bar") and decodes
@@ -240,7 +240,7 @@ heading's section are appended as leaves one level deeper.
 
 The map is inserted as a ```mermaid code block at point and rendered
 immediately: the Obsidian app renders the same block natively, and
-C-c l d re-renders it in Emacs at any time.  Save the buffer to keep
+C-c l v re-renders it in Emacs at any time.  Save the buffer to keep
 the map.  In vault notes the binding is C-c l m."
   (interactive "P")
   (unless (derived-mode-p 'markdown-mode)
@@ -264,13 +264,15 @@ the map.  In vault notes the binding is C-c l m."
                           (mapconcat #'identity (nreverse lines) "\n")))
             (start (point)))
         (insert (format "\n```mermaid\n%s\n```\n" body))
-        ;; Leave point inside the new block so C-c l d re-renders it.
+        ;; Leave point inside the new block so C-c l v re-renders it.
         (goto-char start)
         (search-forward "```mermaid")
         (forward-line 1)
-        (message "Mindmap inserted: %d nodes (C-c l d re-renders)"
+        (message "Mindmap inserted: %d nodes (C-c l v re-renders)"
                  (length entries))
-        (my/markdown-mermaid-view-png)))))
+        ;; PNG preview on purpose: mind maps display best rasterized,
+        ;; and the renderers stay the workhorse behind every viewer.
+        (my/markdown-mermaid-render "png")))))
 
 (use-package! obsidian
   :config

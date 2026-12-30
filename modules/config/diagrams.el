@@ -1,10 +1,12 @@
 ;;; modules/config/diagrams.el -*- lexical-binding: t; -*-
 ;; Diagrams and charts: Mermaid/Vega extraction, mmdc and vl-convert
-;; resolution, rendering, the offline markdown-preview interceptor, the
-;; Org-to-Gantt exporter, and the mermaid-mode/json-mode/markdown-mode/
-;; org-mode keybindings.  SVG is the preferred output format
-;; (preview refs, Gantt export, mermaid-mode's own compile path);
-;; PNG stays one key away in the interactive viewers.
+;; resolution, rendering, the unified SVG viewer, saving blocks to
+;; .png/.svg files and opening them in the browser, the offline
+;; markdown-preview interceptor, the Org-to-Gantt exporter, and the
+;; mermaid-mode/json-mode/markdown-mode/org-mode keybindings.  SVG is
+;; the preferred output format (preview refs, Gantt export,
+;; mermaid-mode's own compile path, the viewer); PNG stays one key
+;; away in the save function.
 
 ;; --- Diagrams and Charts (Markdown / Mermaid / Vega) ---
 ;; NOTE: `markdown-command' is owned by the Doom markdown module
@@ -100,9 +102,34 @@ it at all."
              (if (string-prefix-p "~" loc) (expand-file-name loc) loc)
              (and (boundp 'mermaid-flags) mermaid-flags)))))
 
-(defun my/markdown-mermaid-render (ext)
+(defun my/markdown--diagram-display (file ext buf-name)
+  "Display FILE (an image of type EXT) in buffer BUF-NAME.
+The presentation step both renderers share.  A displayed image is
+re-read on every redisplay, so FILE must outlive the command that
+created it -- the renderers' cache-dir files do (see
+`my/markdown-cache-dir')."
+  (let ((buf (get-buffer-create buf-name)))
+    (with-current-buffer buf
+      (read-only-mode -1)
+      (erase-buffer)
+      (insert-image (create-image file (intern ext) nil))
+      (read-only-mode 1))
+    (display-buffer buf)))
+
+(defun my/markdown-mermaid-render (ext &optional save-to no-display)
   "Extract the Mermaid/Mermaid-Lite code block at point, compile to
-EXT (\"png\" or \"svg\") with mmdc, and display it in *Mermaid View*."
+EXT (\"png\" or \"svg\") with mmdc, and display it in *Mermaid View*.
+
+When SAVE-TO is non-nil, the rendered image is saved there (overwriting)
+in addition to being displayed; see `my/markdown-diagram-save-as'.
+
+With NO-DISPLAY the *Mermaid View* buffer is left alone and the
+image is only rendered to (and returned from) the cache dir; see
+`my/markdown-diagram-open-in-browser', whose presentation IS the
+browser.
+
+Returns the path of the rendered image (the cache-dir file the
+viewer displays), or NIL when there was nothing to render."
   (interactive)
   (let ((mermaid-str nil)
         ;; Displayed images are re-read on every redisplay, so this one
@@ -142,32 +169,36 @@ EXT (\"png\" or \"svg\") with mmdc, and display it in *Mermaid View*."
         (write-region (point-min) (point-max) mmd-file nil 'silent))
 
       (let ((shell-command-switch "-ic"))
-        (shell-command (format "export PUPPETEER_ARROW_ARGS='[\"--no-sandbox\", \"--disable-setuid-sandbox\"]'; %s -i %s -o %s -b transparent"
-                               (my/mmdc-base-command)
-                               (shell-quote-argument mmd-file)
-                               (shell-quote-argument img-file))))
+        ;; call-process-shell-command, not `shell-command': the
+        ;; converters chatter (mmdc/puppeteer progress, vl-convert
+        ;; stats) and `shell-command' pops `*Shell Command Output*'
+        ;; into the window whenever that overflows the echo area.
+        ;; The diagram pipeline has nothing to show from it, so the
+        ;; output is discarded.  The "-ic" binding above still
+        ;; applies: call-process-shell-command reads
+        ;; `shell-command-switch' dynamically.
+        (call-process-shell-command
+         (format "export PUPPETEER_ARROW_ARGS='[\"--no-sandbox\", \"--disable-setuid-sandbox\"]'; %s -i %s -o %s -b transparent"
+                 (my/mmdc-base-command)
+                 (shell-quote-argument mmd-file)
+                 (shell-quote-argument img-file))
+         nil nil))
       (delete-file mmd-file)
 
-      ;; 3. Native Buffer Presentation
-      (let ((buf (get-buffer-create "*Mermaid View*")))
-        (with-current-buffer buf
-          (read-only-mode -1)
-          (erase-buffer)
-          (let ((img (create-image img-file (intern ext) nil)))
-            (insert-image img))
-          (read-only-mode 1))
-        (display-buffer buf))
-      )))
+      ;; 3. Native Buffer Presentation -- skipped when NO-DISPLAY:
+      ;; the browser front end owns no view buffer (that is
+      ;; `my/markdown-diagram-view''s job), it just opens the file.
+      (unless no-display
+        (my/markdown--diagram-display img-file ext "*Mermaid View*"))
 
-(defun my/markdown-mermaid-view-png ()
-  "Extract the Mermaid/Mermaid-Lite code block at point, compile to PNG, and display it."
-  (interactive)
-  (my/markdown-mermaid-render "png"))
-
-(defun my/markdown-mermaid-view-svg ()
-  "Extract the Mermaid/Mermaid-Lite code block at point, compile to SVG, and display it."
-  (interactive)
-  (my/markdown-mermaid-render "svg"))
+      ;; 4. Optional save to a file of the user's choosing (see
+      ;; `my/markdown-diagram-save-as').  The cache-dir copy remains
+      ;; what the viewer displays, so redisplay keeps working after
+      ;; this command returns.
+      (when save-to
+        (copy-file img-file save-to t)
+        (message "Saved Mermaid %s to %s" ext save-to))
+      img-file)))
 
 ;; --- Vega: ensuring vl-convert ---
 ;; The Vega pipeline shells out to `vl-convert' (bash-scripts'
@@ -215,9 +246,9 @@ install it manually: cargo install vl-convert --locked"))
   "Return non-nil when `vl-convert' is usable; otherwise NIL.
 When missing, `my/vega--run-installer' has been (or is being)
 started -- the echo-area message says which -- and callers degrade
-for this action: `my/markdown-vega-view-png' raises a retryable
-user-error, and the offline preview leaves the Vega blocks as
-source (the NEXT preview renders them)."
+for this action: the unified viewer (`my/markdown-diagram-view')
+raises a retryable user-error, and the offline preview leaves the
+Vega blocks as source (the NEXT preview renders them)."
   (if (executable-find "vl-convert")
       t
     (my/vega--run-installer)
@@ -234,14 +265,30 @@ Unparseable specs default to Vega-Lite, the common case here."
       (not (gethash "marks" (json-parse-string spec :object-type 'hash-table)))
     (error t)))
 
-(defun my/vega--vl2svg (spec)
-  "Return the vl-convert subcommand that compiles SPEC to SVG:
-`vg2svg' for plain Vega specs, `vl2svg' for Vega-Lite specs."
-  (if (my/vega--lite-spec-p spec) "vl2svg" "vg2svg"))
+(defun my/vega--convert-subcommand (spec ext)
+  "Return the vl-convert subcommand that compiles SPEC to EXT.
+Plain Vega specs take the `vg' forms, Vega-Lite the `vl' forms
+(see `my/vega--lite-spec-p'): \"svg\" selects `vg2svg'/`vl2svg',
+\"png\" the direct `vg2png'/`vl2png' -- no svg2png round trip."
+  (pcase ext
+    ("png" (if (my/vega--lite-spec-p spec) "vl2png" "vg2png"))
+    (_    (if (my/vega--lite-spec-p spec) "vl2svg" "vg2svg"))))
 
-(defun my/markdown-vega-view-render (ext)
+(defun my/markdown-vega-view-render (ext &optional save-to no-display)
   "Extract the Vega/Vega-Lite code block at point, compile to
-EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
+EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*.
+
+When SAVE-TO is non-nil, the rendered image is saved there
+(overwriting) in addition to being displayed; see
+`my/markdown-diagram-save-as'.
+
+With NO-DISPLAY the *Vega View* buffer is left alone and the image
+is only rendered to (and returned from) the cache dir; see
+`my/markdown-diagram-open-in-browser', whose presentation IS the
+browser.
+
+Returns the path of the rendered image (the cache-dir file the
+viewer displays), or NIL when there was nothing to render."
   (interactive)
   ;; 0. Binary check: proactively starts install_vega when missing.
   (unless (my/vega--ensure)
@@ -251,12 +298,9 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
         ;; The displayed chart is re-read on every redisplay: cache dir
         ;; (not /tmp), kept and swept by `my/markdown--sweep-cache'.
         ;; The .json spec is scratch and is deleted below.
-        (png-file  (make-temp-file (expand-file-name "emacs-vega-"
-                                                     my/markdown-cache-dir)
-                                   nil ".png"))
-        (svg-file  (make-temp-file (expand-file-name "emacs-vega-"
-                                                     my/markdown-cache-dir)
-                                   nil ".svg")))
+        (out-file (make-temp-file (expand-file-name (format "emacs-vega-%s-" ext)
+                                                            my/markdown-cache-dir)
+                                  nil (concat "." ext))))
 
     ;; 1. Context Detection
     (cond
@@ -278,65 +322,218 @@ EXT (\"png\" or \"svg\") with vl-convert, and display it in *Vega View*."
 
      (t (user-error "Unsupported buffer environment mode")))
 
-    ;; 2. The Core Compilation Pipeline
+    ;; 2. The Core Compilation Pipeline: one vl-convert call writing
+    ;; straight to the requested format (vl2png/vg2png for PNG -- no
+    ;; svg2png round trip through a second temp file).
     (when (and vega-str (not (string-empty-p (string-trim vega-str))))
       (with-temp-buffer
         (insert vega-str)
         (write-region (point-min) (point-max) vega-file nil 'silent))
 
-      ;; Vega-Lite specs compile through vl2svg, plain Vega specs
-      ;; through vg2svg (see `my/vega--lite-spec-p').
-      (shell-command (format "vl-convert %s -i %s -o %s"
-                             (my/vega--vl2svg vega-str)
-                             (shell-quote-argument vega-file)
-                             (shell-quote-argument svg-file)))
+      ;; Vega-Lite specs compile through vl2png/vl2svg, plain Vega
+      ;; specs through vg2png/vg2svg (see `my/vega--convert-subcommand').
+      ;; Output discarded -- see the mermaid renderer's call.
+      (call-process-shell-command
+       (format "vl-convert %s -i %s -o %s"
+               (my/vega--convert-subcommand vega-str ext)
+               (shell-quote-argument vega-file)
+               (shell-quote-argument out-file))
+       nil nil)
       (delete-file vega-file)
 
-      (let ((out-file (if (equal ext "png") png-file svg-file)))
-        (if (equal ext "png")
-            (progn
-              (shell-command (format "vl-convert svg2png -i %s -o %s"
-                                     (shell-quote-argument svg-file)
-                                     (shell-quote-argument png-file)))
-              (delete-file svg-file))
-          (delete-file png-file))
+      ;; 3. Native Buffer Presentation -- skipped when NO-DISPLAY:
+      ;; the browser front end owns no view buffer (that is
+      ;; `my/markdown-diagram-view''s job), it just opens the file.
+      (unless no-display
+        (my/markdown--diagram-display out-file ext "*Vega View*"))
 
-        ;; 3. Native Buffer Presentation
-        (let ((buf (get-buffer-create "*Vega View*")))
-          (with-current-buffer buf
-            (read-only-mode -1)
-            (erase-buffer)
-            (let ((img (create-image out-file (intern ext) nil)))
-              (insert-image img))
-            (read-only-mode 1))
-          (display-buffer buf))
-        ))))
+      ;; 4. Optional save to a file of the user's choosing (see
+      ;; `my/markdown-diagram-save-as').  The cache-dir copy remains
+      ;; what the viewer displays, so redisplay keeps working after
+      ;; this command returns.
+      (when save-to
+        (copy-file out-file save-to t)
+        (message "Saved Vega %s to %s" ext save-to))
+      out-file)))
 
-(defun my/markdown-vega-view-png ()
-  "Extract the Vega/Vega-Lite code block at point, compile to PNG, and display it."
+;; --- Viewing, saving and opening embedded blocks ---
+;; `my/markdown-diagram-view' is the unified viewer: it renders the
+;; diagram at point as SVG -- the preferred format -- into the
+;; renderers' *Mermaid View* / *Vega View* buffers, superseding the
+;; former per-kind, per-format wrappers
+;; `my/markdown-{mermaid,vega}-view-{png,svg}'.  The renderers above
+;; grew an optional SAVE-TO argument (they copy the cache-dir render
+;; there, so the displayed image keeps its cache-dir home) and a
+;; NO-DISPLAY flag -- the browser front end sets it, the browser
+;; being its presentation and the view buffers belonging to
+;; `my/markdown-diagram-view'.  Both RETURN the cache-dir render
+;; path, which `my/markdown-diagram-open-in-browser' hands to
+;; `xdg-open'.
+;; `my/markdown-diagram-save-as' is the persist front end: it asks
+;; for the destination directory, the format and the file name, then
+;; delegates.  All three share `my/markdown--diagram-kind' (block
+;; detection); save-as is the only one that prompts for a format
+;; (`my/markdown--diagram-format') -- the viewer and the browser
+;; step never do, SVG simply being the answer.
+
+(defun my/markdown--diagram-kind-at-point ()
+  "Return `mermaid' or `vega' when point is inside such a fenced block, else NIL.
+Fence parity is tracked from `point-min', so the answer is the block
+that actually encloses point: the extractors' scan-up/scan-down would
+otherwise let an unrelated Mermaid opening fence above an intervening
+block claim the point (the mermaid extractor accepts any bare closing
+fence below it; the vega one scans for its own fence first and is
+immune).  ```vega and ```vega-lite both answer `vega'.  Pure regex
+scanning, no fontification needed (see the viewers' jit-lock
+comments)."
+  (let ((orig (point))
+        kind open open-lang block-start)
+    (save-excursion
+      ;; Mirror the extractors' end-of-line trick: a cursor anywhere
+      ;; on a fence line counts as sitting on that fence, so measure
+      ;; containment from the line's end, not the raw point.
+      (end-of-line)
+      (setq orig (point))
+      (goto-char (point-min))
+      (while (and (not kind)
+                  (re-search-forward "^[ \t]*```\\([A-Za-z0-9_-]*\\)[ \t]*$" nil t))
+        (let ((lang (match-string 1))
+              (pos (point)))
+          (if open
+              ;; Closing fence: the open block spans BLOCK-START..POS,
+              ;; inclusive of both fence lines.  ORIG is normalized to
+              ;; end-of-line (see above), so `<= block-start orig'
+              ;; keeps a cursor on the opening fence's own line inside
+              ;; the block and `<= orig pos' a cursor on the closing
+              ;; one -- the extractors' end-of-line scan likewise
+              ;; claim a fence line for the block it belongs to.
+              (progn
+                (when (and (<= block-start orig) (<= orig pos))
+                  (pcase open-lang
+                    ("mermaid" (setq kind 'mermaid))
+                    ((or "vega" "vega-lite") (setq kind 'vega))))
+                ;; Open resets even when the block does not enclose
+                ;; point -- parity for the fences below must survive.
+                (setq open nil))
+            ;; Opening fence.
+            (setq open t
+                  open-lang (downcase lang)
+                  block-start pos)))))
+    kind))
+
+(defun my/markdown--diagram-kind ()
+  "Return `mermaid' or `vega' for the diagram at point, else signal.
+mermaid-mode and json-mode buffers are wholly that diagram; in
+markdown buffers the fence enclosing point decides (see
+`my/markdown--diagram-kind-at-point').  Signals user-error when
+point belongs to neither."
+  (let ((kind (cond
+               ((derived-mode-p 'mermaid-mode) 'mermaid)
+               ((derived-mode-p 'json-mode) 'vega)
+               ((derived-mode-p 'markdown-mode) (my/markdown--diagram-kind-at-point))
+               (t nil))))
+    (unless kind
+      (user-error "Point is not inside a Mermaid or Vega block"))
+    kind))
+
+(defun my/markdown--diagram-format ()
+  "Prompt for a diagram format: \"svg\" (the preferred one) or \"png\"."
+  (completing-read "Diagram format: " '("svg" "png") nil t nil nil "svg"))
+
+(defun my/markdown-diagram-view ()
+  "Render the Mermaid/Vega diagram at point as SVG and display it.
+The unified viewer, superseding `my/markdown-mermaid-view-png',
+`my/markdown-mermaid-view-svg', `my/markdown-vega-view-png' and
+`my/markdown-vega-view-svg'.  Block detection matches
+`my/markdown-diagram-save-as': embedded blocks in markdown buffers,
+whole mermaid-mode / json-mode buffers.  The image lands in the
+renderers' *Mermaid View* / *Vega View* buffer, as SVG (the
+preferred format).  PNG needs no viewer command of its own:
+`my/markdown-diagram-save-as' writes it to a file, and the mind-map
+preview (modules/config/obsidian.el) keeps its PNG preview by
+calling `my/markdown-mermaid-render' directly."
   (interactive)
-  (my/markdown-vega-view-render "png"))
+  (pcase (my/markdown--diagram-kind)
+    ('mermaid (my/markdown-mermaid-render "svg"))
+    ('vega   (my/markdown-vega-view-render "svg"))))
 
-(defun my/markdown-vega-view-svg ()
-  "Extract the Vega/Vega-Lite code block at point, compile to SVG, and display it."
+(defun my/markdown-diagram-save-as ()
+  "Save the Mermaid/Vega diagram at point as an image file.
+Prompts for the destination directory, the format (\"svg\" -- the
+preferred one -- or \"png\") and the file name (pre-filled from the
+buffer's base name), then delegates to the matching renderer
+(`my/markdown-mermaid-render' / `my/markdown-vega-view-render'),
+which writes the image there -- the echo area reports the absolute
+path -- and displays it as usual.  Like the viewers, this works on
+embedded blocks in markdown buffers and on whole mermaid-mode /
+json-mode buffers."
   (interactive)
-  (my/markdown-vega-view-render "svg"))
+  (let ((kind (my/markdown--diagram-kind)))
+    (let* ((dir (read-directory-name (format "Save %s diagram in: "
+                                             (capitalize (symbol-name kind)))
+                                     nil nil nil))
+           (ext (my/markdown--diagram-format))
+           (base (file-name-sans-extension (or (buffer-file-name) "diagram")))
+           (name (read-file-name (format "Save %s diagram as: "
+                                         (capitalize (symbol-name kind)))
+                                 dir
+                                 (format "%s-%s.%s" base kind ext)
+                                 nil)))
+      (cond
+       ((string-empty-p dir)
+        (user-error "No directory given -- nothing saved"))
+       ((string-empty-p name)
+        (user-error "No file name given -- nothing saved"))
+       (t
+        (let ((file (expand-file-name name dir)))
+          (pcase kind
+            ('mermaid (my/markdown-mermaid-render ext file))
+            ('vega (my/markdown-vega-view-render ext file)))))))))
 
-;; SVG is the preferred format, so it takes the default (lowercase)
-;; keys; PNG stays one key up.
+(defun my/markdown-diagram-open-in-browser ()
+  "Render the Mermaid/Vega diagram at point as SVG and open it in the browser.
+Renders the image to the cache dir exactly like the viewers do --
+SVG, the preferred format, no format prompt -- with NO-DISPLAY set
+so no view buffer is touched (that is
+`my/markdown-diagram-view''s job), then hands the file to
+`xdg-open', which routes it to the mime-default application, a
+browser for SVG.  Block detection matches
+`my/markdown-diagram-save-as': embedded blocks in markdown buffers,
+whole mermaid-mode / json-mode buffers.  PNG goes through
+`my/markdown-diagram-save-as' instead."
+  (interactive)
+  (let* ((kind (my/markdown--diagram-kind))
+         ;; No save-to and no view buffer (NIL T): the browser is
+         ;; the presentation -- see `my/markdown-diagram-view'.
+         (out (if (eq kind 'mermaid)
+                  (my/markdown-mermaid-render "svg" nil t)
+                (my/markdown-vega-view-render "svg" nil t))))
+    (unless (and out (file-exists-p out))
+      (user-error "Nothing rendered -- no image file produced"))
+    ;; start-process, not `shell-command': a single argument needs
+    ;; no shell, and the fire-and-forget browser launch leaves no
+    ;; `*Shell Command Output*' buffer (nor an echo-area echo of
+    ;; xdg-open's chatter) behind.
+    (start-process "xdg-open" nil "xdg-open" out)
+    (message "Opened %s diagram in the browser: %s" kind out)))
+
+;; `v' is the unified SVG viewer and `B' (free in both maps --
+;; markdown's `o' is `markdown-open') opens the SVG in the browser;
+;; both auto-detect the block kind, so the old per-kind/per-format
+;; keys (V, d, D) are gone.  PNG is one `S' away.
 (after! json-mode
   (map! :map json-mode-map
         :localleader
-        :desc "View Vega Chart (SVG)" "v" #'my/markdown-vega-view-svg
-        :desc "View Vega Chart (PNG)" "V" #'my/markdown-vega-view-png))
+        :desc "View Vega Chart (SVG)" "v" #'my/markdown-diagram-view
+        :desc "Save Vega Chart As File" "S" #'my/markdown-diagram-save-as
+        :desc "Open Vega Chart In Browser" "B" #'my/markdown-diagram-open-in-browser))
 
 (after! markdown-mode
   (map! :map markdown-mode-map
         :localleader
-        :desc "View Embedded Vega (SVG)"    "v" #'my/markdown-vega-view-svg
-        :desc "View Embedded Vega (PNG)"    "V" #'my/markdown-vega-view-png
-        :desc "View Embedded Mermaid (SVG)" "d" #'my/markdown-mermaid-view-svg
-        :desc "View Embedded Mermaid (PNG)" "D" #'my/markdown-mermaid-view-png))
+        :desc "View Embedded Diagram (SVG)" "v" #'my/markdown-diagram-view
+        :desc "Save Embedded Diagram As File" "S" #'my/markdown-diagram-save-as
+        :desc "Open Embedded Diagram In Browser" "B" #'my/markdown-diagram-open-in-browser))
 
 (defvar my/markdown-cache-dir
     (expand-file-name "markdown-diagrams" doom-cache-dir)
@@ -394,10 +591,13 @@ files older than `my/markdown-cache-days' so growth stays bounded.")
               (with-temp-buffer
                 (insert vega-code)
                 (write-region (point-min) (point-max) json-file nil 'silent))
-              (shell-command (format "vl-convert %s -i %s -o %s"
-                                     (my/vega--vl2svg vega-code)
-                                     (shell-quote-argument json-file)
-                                     (shell-quote-argument svg-file)))
+              ;; Output discarded -- see the mermaid renderer's call.
+              (call-process-shell-command
+               (format "vl-convert %s -i %s -o %s"
+                       (my/vega--convert-subcommand vega-code "svg")
+                       (shell-quote-argument json-file)
+                       (shell-quote-argument svg-file))
+               nil nil)
               (delete-file json-file))
 
             (setq replacement-link (format "\n%s![Vega Chart](file://%s)\n" indent svg-file))
@@ -430,10 +630,13 @@ files older than `my/markdown-cache-days' so growth stays bounded.")
 
         ;; Execute the local mermaid-cli binary pipeline tool natively
         ;; Note: We set background transparent (-b transparent) to cleanly blend with browser theme modes
-        (shell-command (format "%s -i %s -o %s -b transparent"
-                               (my/mmdc-base-command)
-                               (shell-quote-argument tmp-mmd-file)
-                               (shell-quote-argument svg-file)))
+        ;; Output discarded -- see the mermaid renderer's call.
+        (call-process-shell-command
+         (format "%s -i %s -o %s -b transparent"
+                 (my/mmdc-base-command)
+                 (shell-quote-argument tmp-mmd-file)
+                 (shell-quote-argument svg-file))
+         nil nil)
         (delete-file tmp-mmd-file)
 
         (setq replacement-link (format "\n%s![Mermaid Chart](file://%s)\n" indent svg-file))
@@ -600,18 +803,14 @@ with vl-convert -- the preferred format -- and displays it in
     (with-temp-buffer
       (insert spec)
       (write-region (point-min) (point-max) json-file nil 'silent))
-    (shell-command (format "vl-convert vl2svg -i %s -o %s"
-                           (shell-quote-argument json-file)
-                           (shell-quote-argument svg-file)))
+    ;; Output discarded -- see the mermaid renderer's call.
+    (call-process-shell-command
+     (format "vl-convert vl2svg -i %s -o %s"
+             (shell-quote-argument json-file)
+             (shell-quote-argument svg-file))
+     nil nil)
     (delete-file json-file)
-    (let ((buf (get-buffer-create "*Vega View*")))
-      (with-current-buffer buf
-        (read-only-mode -1)
-        (erase-buffer)
-        (let ((img (create-image svg-file 'svg nil)))
-          (insert-image img))
-        (read-only-mode 1))
-      (display-buffer buf))))
+    (my/markdown--diagram-display svg-file "svg" "*Vega View*")))
 
 (after! org
   (map! :map org-mode-map
