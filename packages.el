@@ -1,10 +1,6 @@
 ;; -*- no-byte-compile: t; -*-
 ;;; $DOOMDIR/packages.el
 
-;; --- Diagrams and Charts ---
-;; (unicode-fonts comes from doom+'s ui/unicode module, which pins it;
-;; vega-view was dropped -- diagrams.el renders via the vl-convert binary.)
-
 ;; LEAN 4 mode
 (package! lean4-mode
   :recipe (:host github
