@@ -76,11 +76,32 @@
             inner-content)
         (user-error "Calculated block markers are invalid or empty")))))
 
+;; The charts' background color lives in one variable: when
+;; `my/mermaid-background' is set, every mmdc call this config owns
+;; passes it as mmdc's `-b' flag -- the viewers/save-as/browser
+;; renderer and the offline preview filter through
+;; `my/mmdc-base-command' below, mermaid-mode's own compile path
+;; through the `mermaid-compile-file' advice further down.  NIL,
+;; the default, appends no flag, leaving mmdc's own default in
+;; effect (white as of mermaid-cli 12).
+
+(defcustom my/mermaid-background nil
+  "Background color for Mermaid charts rendered to SVG or PNG.
+When non-nil the value is passed to mmdc as its `-b' flag:
+\"transparent\" blends charts with the surrounding theme (the
+Emacs frame in the view buffers, the page in the browser and the
+offline preview), any CSS color name or hex works.  NIL -- the
+default -- passes no flag, leaving mmdc's own default in effect."
+  :type '(choice (const :tag "mmdc default" nil)
+                 string))
+
 (defun my/mmdc-base-command ()
   "Return the mmdc invocation prefix, honoring `mermaid-mode' settings.
 
 Single source of truth for every mmdc call in this config: uses
-`mermaid-mmdc-location' (falls back to PATH) and `mermaid-flags'.
+`mermaid-mmdc-location' (falls back to PATH) and `mermaid-flags',
+plus `my/mermaid-background' as the `-b' flag when it is set
+(NIL leaves mmdc's own default in effect).
 A leading ~ in the location (the bash convention) is expanded to
 the home directory here: this config's shell call sites would
 survive an unquoted ~ (bash expands it), but shell-quoting freezes
@@ -95,12 +116,18 @@ it at all."
                      mermaid-mmdc-location
                    "mmdc"))))
     (string-trim
-     (format "%s %s"
+     (format "%s %s%s"
              ;; Conditional on a leading ~: a bare expand-file-name
              ;; would also resolve relative names ("docker", "mmdc")
              ;; against `default-directory', which is not wanted.
              (if (string-prefix-p "~" loc) (expand-file-name loc) loc)
-             (and (boundp 'mermaid-flags) mermaid-flags)))))
+             (and (boundp 'mermaid-flags) mermaid-flags)
+             ;; `or' with an empty string, not a bare `and': `format'
+             ;; prints a NIL argument as the literal "nil", which would
+             ;; reach mmdc as a positional argument.
+             (or (and my/mermaid-background
+                      (format " -b %s" my/mermaid-background))
+                  "")))))
 
 (defun my/markdown--diagram-display (file ext buf-name)
   "Display FILE (an image of type EXT) in buffer BUF-NAME.
@@ -178,7 +205,7 @@ viewer displays), or NIL when there was nothing to render."
         ;; applies: call-process-shell-command reads
         ;; `shell-command-switch' dynamically.
         (call-process-shell-command
-         (format "export PUPPETEER_ARROW_ARGS='[\"--no-sandbox\", \"--disable-setuid-sandbox\"]'; %s -i %s -o %s -b transparent"
+         (format "export PUPPETEER_ARROW_ARGS='[\"--no-sandbox\", \"--disable-setuid-sandbox\"]'; %s -i %s -o %s"
                  (my/mmdc-base-command)
                  (shell-quote-argument mmd-file)
                  (shell-quote-argument img-file))
@@ -628,11 +655,14 @@ files older than `my/markdown-cache-days' so growth stays bounded.")
           (insert mermaid-code)
           (write-region (point-min) (point-max) tmp-mmd-file nil 'silent))
 
-        ;; Execute the local mermaid-cli binary pipeline tool natively
-        ;; Note: We set background transparent (-b transparent) to cleanly blend with browser theme modes
+        ;; Execute the local mermaid-cli binary pipeline tool natively.
+        ;; The background color comes from `my/mermaid-background' via
+        ;; `my/mmdc-base-command' -- "transparent" is what blends the
+        ;; chart with the browser theme modes; NIL leaves mmdc's own
+        ;; default in effect.
         ;; Output discarded -- see the mermaid renderer's call.
         (call-process-shell-command
-         (format "%s -i %s -o %s -b transparent"
+         (format "%s -i %s -o %s"
                  (my/mmdc-base-command)
                  (shell-quote-argument tmp-mmd-file)
                  (shell-quote-argument svg-file))
@@ -828,8 +858,26 @@ shell -- so a `~' typed into the interactive \"f\" prompt (which
 keeps it verbatim) or a relative path reaches mmdc unexpanded, and
 mmdc reports \"Input file ... doesn't exist\".  `expand-file-name'
 is a no-op on absolute paths; NIL (unfiled buffer) passes through
-untouched."
-  (apply orig-fun (if (stringp file-name) (expand-file-name file-name) file-name) args))
+untouched.
+
+The same advice also feeds `my/mermaid-background' to the
+package's compile path: mmdc's argv there is built from
+`mermaid-flags' and nothing else, so the `-b' flag is injected by
+extending that variable for the duration of the call (dynamic
+binding -- a defcustom, so `let' applies).  With the background
+variable NIL the flags come out unchanged and mmdc keeps its own
+default."
+  (let ((mermaid-flags
+         (string-trim
+          (format "%s %s"
+                  mermaid-flags
+                  ;; `or' with an empty string: `format' would print a
+                  ;; NIL argument as the literal "nil" (see the same
+                  ;; guard in `my/mmdc-base-command').
+                  (or (and my/mermaid-background
+                           (format "-b %s" my/mermaid-background))
+                      "")))))
+    (apply orig-fun (if (stringp file-name) (expand-file-name file-name) file-name) args)))
 
 (after! mermaid-mode
   ;; NOTE the leading dot: `mermaid-compile-file' (C-c C-c/f/b/r in
@@ -868,9 +916,10 @@ untouched."
             mermaid-flags (format "run --rm -u %d:%d -v /tmp:/tmp ghcr.io/mermaid-js/mermaid-cli/mermaid-cli"
                                   (user-uid) (user-gid))))))
 
-  ;; Expand the input path at the package's single compile choke point
-  ;; (see `my/mermaid--expand-input').  Re-attached cleanly on config
-  ;; reloads, mirroring the markdown-preview advice above.
+  ;; Expand the input path AND inject `my/mermaid-background' as
+  ;; mmdc's -b flag at the package's single compile choke point (both
+  ;; duties live in `my/mermaid--expand-input').  Re-attached cleanly
+  ;; on config reloads, mirroring the markdown-preview advice above.
   (advice-remove 'mermaid-compile-file #'my/mermaid--expand-input)
   (advice-add 'mermaid-compile-file :around #'my/mermaid--expand-input))
 
