@@ -275,6 +275,20 @@ the map.  In vault notes the binding is C-c l m."
         (my/markdown-mermaid-render "png")))))
 
 (use-package! obsidian
+  ;; Deferred on purpose: `:after-call' is a deferring keyword (use-package
+  ;; appends `:defer' automatically), so obsidian.el -- and everything its
+  ;; load drags along -- stays out of startup: no vault-cache rescan, no
+  ;; update-timer chatter, no "Setting obsidian-directory" message from the
+  ;; defcustom expanding against the launch cwd.  The first markdown-mode
+  ;; activation pulls the package in through a self-removing hook that then
+  ;; runs the :config below (eval-after-load), so the vault setopts,
+  ;; global-obsidian-mode and the localleader bindings land on the first
+  ;; markdown buffer -- that very buffer included, since the hook fires as
+  ;; part of its markdown-mode activation.  A `:commands'-only deferral
+  ;; would leave that first vault note without obsidian-mode and its keys.
+  ;; The autoloaded entry points (obsidian-capture, obsidian-jump, ...)
+  ;; load the feature on first call, bootstrapping :config the same way.
+  :after-call markdown-mode-hook
   :config
   ;; Guard the vault dir: the package setter signals user-error on a
   ;; missing directory, which would abort the rest of :config on a
@@ -314,9 +328,10 @@ the map.  In vault notes the binding is C-c l m."
   :commands xeft
   :config
   ;; `obsidian-directory' and the filter/title functions below are
-  ;; defined in obsidian.el.  It loads eagerly at startup (the
-  ;; global-obsidian-mode call above); this require is cheap insurance
-  ;; in case that ever changes.
+  ;; defined in obsidian.el, which is now deferred: it loads on the
+  ;; first markdown-mode buffer (see the :after-call above).  `M-x
+  ;; xeft' can beat that, so this require is the cheap insurance that
+  ;; the package is present when xeft's :config runs.
   (require 'obsidian)
   ;; xeft declares `xeft-compile-args' as `(list string)' -- a cons widget
   ;; matching exactly one string -- but `xeft--compile-module' passes it to
